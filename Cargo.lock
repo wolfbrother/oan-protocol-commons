@@ -2835,6 +2835,7 @@ dependencies = [
  "bs58 0.5.1",
  "chrono",
  "ed25519-dalek",
+ "hex",
  "oan-core",
  "oan-crypto",
  "serde",

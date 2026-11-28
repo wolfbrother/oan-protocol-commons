@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.openagenet.xyz/schemas/vp/verifiable-presentation-v1.json",
+  "title": "OAN Verifiable Presentation v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["@context", "id", "type", "holder", "verifiableCredential", "presentationContext", "proof"],
+  "properties": {
+    "@context": {
+      "const": ["https://www.w3.org/ns/credentials/v2", "https://www.openagenet.xyz/ns/credentials/v1"]
+    },
+    "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "type": { "const": ["VerifiablePresentation", "OanAgentPresentation"] },
+    "holder": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "verifiableCredential": { "type": "array", "maxItems": 32, "items": { "type": "object" } },
+    "presentationContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "requestId", "verifier", "purpose", "sessionId", "protocol", "operation", "createdAt", "expiresAt"],
+      "properties": {
+        "profile": { "const": "oan-vp-v1" },
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "verifier": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "protocol": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "protocolVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "operation": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "requestBindingDigest": { "type": "string", "pattern": "^sha256:[0-9a-fA-F]{64}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "proof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "cryptosuite", "created", "verificationMethod", "proofPurpose", "challenge", "domain", "proofValue"],
+      "properties": {
+        "type": { "const": "DataIntegrityProof" },
+        "cryptosuite": { "enum": ["oan-eddsa-jcs-2026", "oan-sm2-sm3-jcs-2026"] },
+        "created": { "type": "string", "format": "date-time" },
+        "verificationMethod": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "proofPurpose": { "const": "authentication" },
+        "challenge": { "type": "string", "minLength": 16, "maxLength": 512 },
+        "domain": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "proofValue": { "type": "string", "minLength": 2, "maxLength": 1024, "pattern": "^z[1-9A-HJ-NP-Za-km-z]+$" }
+      }
+    }
+  }
+}

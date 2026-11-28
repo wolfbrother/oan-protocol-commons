@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.openagenet.xyz/schemas/vp/verification-result-v1.json",
+  "title": "OAN Presentation Verification Result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "decision", "representation", "cryptosuite", "mediaType", "verifierVersion", "caller", "tenant", "holder", "verifier", "requestId", "sessionId", "operation", "presentationDigest", "presentation", "credentials", "governance", "effectiveClaims", "receiptId", "verifiedAt", "expiresAt"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "decision": { "enum": ["allow", "deny"] },
+    "errorCode": { "$ref": "#/$defs/errorCode" },
+    "representation": { "const": "json-ld-data-integrity" },
+    "cryptosuite": { "enum": ["oan-eddsa-jcs-2026", "oan-sm2-sm3-jcs-2026"] },
+    "mediaType": { "const": "application/vp" },
+    "verifierVersion": { "type": "string", "minLength": 1 },
+    "caller": { "type": "string", "minLength": 1 },
+    "tenant": { "type": "string", "minLength": 1 },
+    "holder": { "type": "string", "minLength": 1 },
+    "verifier": { "type": "string", "minLength": 1 },
+    "requestId": { "type": "string", "minLength": 1 },
+    "sessionId": { "type": "string", "minLength": 1 },
+    "operation": { "type": "string", "minLength": 1 },
+    "requestBindingDigest": { "type": "string", "pattern": "^sha256:[0-9a-fA-F]{64}$" },
+    "presentationDigest": { "type": "string", "pattern": "^sha256:[0-9a-fA-F]{64}$" },
+    "presentation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["structure", "holderProof", "requestBinding", "replay"],
+      "properties": {
+        "structure": { "$ref": "#/$defs/checkState" },
+        "holderProof": { "$ref": "#/$defs/checkState" },
+        "requestBinding": { "$ref": "#/$defs/checkState" },
+        "replay": { "$ref": "#/$defs/replayState" }
+      }
+    },
+    "credentials": {
+      "type": "array", "maxItems": 32,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["type", "issuer", "subject", "signature", "status", "issuerAuthorization", "claimsPolicy"],
+        "properties": {
+          "type": { "type": "string", "minLength": 1 },
+          "issuer": { "type": "string", "minLength": 1 },
+          "subject": { "type": "string", "minLength": 1 },
+          "signature": { "$ref": "#/$defs/checkState" },
+          "status": { "$ref": "#/$defs/credentialStatus" },
+          "issuerAuthorization": { "$ref": "#/$defs/checkState" },
+          "claimsPolicy": { "$ref": "#/$defs/claimsPolicy" }
+        }
+      }
+    },
+    "governance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["state", "freshness"],
+      "properties": {
+        "state": { "$ref": "#/$defs/governanceState" },
+        "freshness": { "$ref": "#/$defs/freshnessState" }
+      }
+    },
+    "effectiveClaims": {
+      "type": "object", "additionalProperties": false,
+      "required": ["subjectDid", "credentialTypes"],
+      "properties": {
+        "subjectDid": { "type": "string", "minLength": 1 },
+        "credentialTypes": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
+      }
+    },
+    "receiptId": { "type": "string", "minLength": 1 },
+    "verifiedAt": { "type": "string", "format": "date-time" },
+    "expiresAt": { "type": "string", "format": "date-time" }
+  },
+  "$defs": {
+    "checkState": { "enum": ["valid", "invalid", "unknown", "not_checked"] },
+    "replayState": { "enum": ["fresh", "replayed", "unknown", "not_checked"] },
+    "credentialStatus": { "enum": ["active", "suspended", "revoked", "expired", "unknown", "stale", "not_checked"] },
+    "claimsPolicy": { "enum": ["satisfied", "unsatisfied", "not_checked"] },
+    "governanceState": { "enum": ["active", "suspended", "revoked", "unknown", "stale", "not_checked"] },
+    "freshnessState": { "enum": ["current", "stale", "unknown", "not_checked"] },
+    "errorCode": {
+      "type": ["string", "null"],
+      "enum": [null, "vp_malformed", "vp_profile_unsupported", "vp_request_unknown", "vp_request_expired", "vp_challenge_mismatch", "vp_replay_detected", "vp_audience_mismatch", "vp_session_mismatch", "vp_request_binding_mismatch", "vp_holder_proof_invalid", "vp_holder_key_version_unknown", "vp_holder_relationship_invalid", "vp_credential_missing", "vp_credential_invalid", "vp_credential_expired", "vp_credential_revoked", "vp_credential_status_unknown", "vp_issuer_untrusted", "vp_issuer_authorization_time_invalid", "vp_governance_rejected", "vp_policy_denied", "vp_too_large"]
+    }
+  }
+}

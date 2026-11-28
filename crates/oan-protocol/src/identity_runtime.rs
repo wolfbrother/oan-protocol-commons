@@ -47,3 +47,27 @@ pub enum IdentityMessageProtocol {
     A2a,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OanVpCapability {
+    pub schema_version: String,
+    pub profiles: Vec<String>,
+    pub cryptosuites: Vec<String>,
+    pub max_presentation_bytes: u64,
+    pub operations: Vec<OanVpOperation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OanVpOperation {
+    #[serde(rename = "presentation.request.create")]
+    RequestCreate,
+    #[serde(rename = "presentation.request.verify")]
+    RequestVerify,
+    #[serde(rename = "presentation.create")]
+    PresentationCreate,
+    #[serde(rename = "presentation.verify")]
+    PresentationVerify,
+    #[serde(rename = "presentation.receipt.inspect")]
+    ReceiptInspect,
+}
+
