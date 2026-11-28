@@ -4,7 +4,19 @@
 // Email: jlxufly@gmail.com
 
 use chrono::{DateTime, Duration, Utc};
-use oan_crypto::presentation::presentation_sha256_digest;
+use oan_crypto::{
+    presentation::{
+        presentation_cryptosuite, presentation_request_signature_input, presentation_sha256_digest,
+        sign_presentation_request as sign_request_bytes,
+        verify_presentation_request as verify_request_bytes, OAN_EDDSA_JCS_2026,
+        OAN_SM2_SM3_JCS_2026,
+    },
+    SigningKey, VerifyingKey,
+};
+use oan_protocol::infrastructure_admission::{
+    normalize_domain, normalize_https_endpoint, InfrastructureAdmissionRequestBinding,
+    INFRASTRUCTURE_ADMISSION_PROTOCOL, INFRASTRUCTURE_ADMISSION_PROTOCOL_VERSION,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -17,6 +29,25 @@ pub const DEFAULT_REQUEST_LIFETIME_SECONDS: i64 = 60;
 pub const MAX_PRESENTATION_REQUEST_BYTES: usize = 65_536;
 pub const MAX_CREDENTIAL_REQUIREMENTS: usize = 32;
 pub const MAX_REQUIRED_CLAIMS: usize = 64;
+pub const MAX_SIGNED_PRESENTATION_REQUEST_BYTES: usize = 131_072;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OanPresentationRequestProof {
+    #[serde(rename = "type")]
+    pub proof_type: String,
+    pub cryptosuite: String,
+    pub verification_method: String,
+    pub proof_purpose: String,
+    pub proof_value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OanSignedPresentationRequest {
+    pub request: OanPresentationRequest,
+    pub signature: OanPresentationRequestProof,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -79,6 +110,8 @@ pub struct OanRequestBinding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub business_payload_digest: Option<String>,
     pub service_ref: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub infrastructure_admission: Option<InfrastructureAdmissionRequestBinding>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -99,6 +132,8 @@ pub enum PresentationRequestError {
     InvalidBinding,
     #[error("vp_malformed")]
     Serialization,
+    #[error("vp_request_signature_invalid")]
+    InvalidSignature,
 }
 
 impl PresentationRequestError {
@@ -112,8 +147,82 @@ impl PresentationRequestError {
             Self::InvalidCredentialRequirement | Self::InvalidBinding | Self::Serialization => {
                 "vp_malformed"
             }
+            Self::InvalidSignature => "vp_request_signature_invalid",
         }
     }
+}
+
+impl OanSignedPresentationRequest {
+    pub fn validate_shape(&self) -> Result<(), PresentationRequestError> {
+        self.request.validate()?;
+        let proof = &self.signature;
+        if proof.proof_type != "DataIntegrityProof"
+            || !matches!(
+                proof.cryptosuite.as_str(),
+                OAN_EDDSA_JCS_2026 | OAN_SM2_SM3_JCS_2026
+            )
+            || proof.proof_purpose != "authentication"
+            || !proof
+                .verification_method
+                .starts_with(&format!("{}#", self.request.verifier))
+            || !bounded(&proof.verification_method, 1, 1024)
+            || !bounded(&proof.proof_value, 2, 1024)
+            || !proof.proof_value.starts_with('z')
+        {
+            return Err(PresentationRequestError::InvalidSignature);
+        }
+        Ok(())
+    }
+
+    pub fn signature_input(
+        &self,
+        suite: oan_core::CryptoSuite,
+    ) -> Result<Vec<u8>, PresentationRequestError> {
+        self.validate_shape()?;
+        presentation_request_signature_input(&self.request, suite)
+            .map_err(|_| PresentationRequestError::Serialization)
+    }
+}
+
+pub fn sign_presentation_request(
+    request: OanPresentationRequest,
+    verification_method: String,
+    signing_key: &SigningKey,
+) -> Result<OanSignedPresentationRequest, PresentationRequestError> {
+    request.validate()?;
+    if !verification_method.starts_with(&format!("{}#", request.verifier)) {
+        return Err(PresentationRequestError::InvalidSignature);
+    }
+    let proof_value = sign_request_bytes(&request, signing_key)
+        .map_err(|_| PresentationRequestError::InvalidSignature)?;
+    let signed = OanSignedPresentationRequest {
+        request,
+        signature: OanPresentationRequestProof {
+            proof_type: "DataIntegrityProof".to_owned(),
+            cryptosuite: presentation_cryptosuite(&signing_key.crypto_suite()).to_owned(),
+            verification_method,
+            proof_purpose: "authentication".to_owned(),
+            proof_value,
+        },
+    };
+    signed.validate_shape()?;
+    Ok(signed)
+}
+
+pub fn verify_signed_presentation_request(
+    signed: &OanSignedPresentationRequest,
+    verifying_key: &VerifyingKey,
+) -> Result<(), PresentationRequestError> {
+    signed.validate_shape()?;
+    if signed.signature.cryptosuite != presentation_cryptosuite(&verifying_key.crypto_suite()) {
+        return Err(PresentationRequestError::InvalidSignature);
+    }
+    verify_request_bytes(
+        &signed.request,
+        &signed.signature.proof_value,
+        verifying_key,
+    )
+    .map_err(|_| PresentationRequestError::InvalidSignature)
 }
 
 impl OanPresentationRequest {
@@ -160,7 +269,27 @@ impl OanPresentationRequest {
             requirement.validate()?;
         }
         if let Some(binding) = &self.request_binding {
-            binding.validate()?;
+            binding.validate(&self.expected_holder)?;
+            if binding.infrastructure_admission.is_some()
+                && (self.protocol != INFRASTRUCTURE_ADMISSION_PROTOCOL
+                    || self.protocol_version.as_deref()
+                        != Some(INFRASTRUCTURE_ADMISSION_PROTOCOL_VERSION)
+                    || !matches!(
+                        (self.purpose.as_str(), self.operation.as_str()),
+                        (
+                            "infrastructure-node-admission",
+                            "infrastructure.admission.establish"
+                        ) | (
+                            "infrastructure-node-reauthentication",
+                            "infrastructure.admission.refresh"
+                        )
+                    )
+                    || normalize_domain(&self.domain).as_deref() != Ok(self.domain.as_str())
+                    || normalize_https_endpoint(&binding.target).as_deref()
+                        != Ok(binding.target.as_str()))
+            {
+                return Err(PresentationRequestError::InvalidBinding);
+            }
         }
         Ok(())
     }
@@ -191,6 +320,19 @@ pub fn parse_presentation_request_json(
     let request: OanPresentationRequest =
         serde_json::from_str(input).map_err(|_| PresentationRequestError::Malformed)?;
     request.validate()?;
+    Ok(request)
+}
+
+pub fn parse_signed_presentation_request_json(
+    input: &str,
+) -> Result<OanSignedPresentationRequest, PresentationRequestError> {
+    if input.len() > MAX_SIGNED_PRESENTATION_REQUEST_BYTES {
+        return Err(PresentationRequestError::TooLarge);
+    }
+    reject_duplicate_json_keys(input).map_err(|_| PresentationRequestError::Malformed)?;
+    let request: OanSignedPresentationRequest =
+        serde_json::from_str(input).map_err(|_| PresentationRequestError::Malformed)?;
+    request.validate_shape()?;
     Ok(request)
 }
 
@@ -325,7 +467,7 @@ fn credential_matches(requirement: &OanCredentialRequirement, credential: &Value
 }
 
 impl OanRequestBinding {
-    pub fn validate(&self) -> Result<(), PresentationRequestError> {
+    pub fn validate(&self, expected_holder: &str) -> Result<(), PresentationRequestError> {
         if !bounded(&self.target, 1, 4096)
             || !bounded(&self.service_ref, 1, 1024)
             || self
@@ -341,6 +483,11 @@ impl OanRequestBinding {
                 .is_some_and(|content_type| !bounded(content_type, 1, 256))
         {
             return Err(PresentationRequestError::InvalidBinding);
+        }
+        if let Some(admission) = &self.infrastructure_admission {
+            admission
+                .validate_shape(expected_holder)
+                .map_err(|_| PresentationRequestError::InvalidBinding)?;
         }
         Ok(())
     }

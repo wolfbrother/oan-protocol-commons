@@ -59,6 +59,8 @@ pub struct OanVpCapability {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OanVpOperation {
+    #[serde(rename = "presentation.capabilities")]
+    Capabilities,
     #[serde(rename = "presentation.request.create")]
     RequestCreate,
     #[serde(rename = "presentation.request.verify")]

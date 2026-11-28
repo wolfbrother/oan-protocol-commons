@@ -57,7 +57,25 @@
         "target": { "type": "string", "minLength": 1, "maxLength": 4096 },
         "contentType": { "type": "string", "minLength": 1, "maxLength": 256 },
         "businessPayloadDigest": { "type": "string", "pattern": "^sha256:[0-9a-fA-F]{64}$" },
-        "serviceRef": { "type": "string", "minLength": 1, "maxLength": 1024 }
+        "serviceRef": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "infrastructureAdmission": { "$ref": "#/$defs/infrastructureAdmissionRequestBinding" }
+      }
+    },
+    "infrastructureAdmissionRequestBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "instanceId", "bootId", "verificationMethodId", "role", "challengeRequestDigest", "vpCryptosuite", "credentialCryptosuites", "maxPresentationBytes", "maxCredentials"],
+      "properties": {
+        "profile": { "const": "oan-infrastructure-admission-request-binding-v1" },
+        "instanceId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "bootId": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "verificationMethodId": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "role": { "enum": ["registrar", "discovery", "vc_issuer"] },
+        "challengeRequestDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "vpCryptosuite": { "enum": ["oan-eddsa-jcs-2026", "oan-sm2-sm3-jcs-2026"] },
+        "credentialCryptosuites": { "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": { "enum": ["oan-eddsa-jcs-2026", "oan-sm2-sm3-jcs-2026"] } },
+        "maxPresentationBytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
+        "maxCredentials": { "type": "integer", "minimum": 1, "maximum": 256 }
       }
     }
   }

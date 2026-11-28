@@ -39,6 +39,7 @@ pub enum OanVpErrorCode {
     VpProfileUnsupported,
     VpRequestUnknown,
     VpRequestExpired,
+    VpRequestSignatureInvalid,
     VpChallengeMismatch,
     VpReplayDetected,
     VpAudienceMismatch,
@@ -59,11 +60,12 @@ pub enum OanVpErrorCode {
     VpTooLarge,
 }
 
-pub const ALL_OAN_VP_ERROR_CODES: [OanVpErrorCode; 22] = [
+pub const ALL_OAN_VP_ERROR_CODES: [OanVpErrorCode; 23] = [
     OanVpErrorCode::VpMalformed,
     OanVpErrorCode::VpProfileUnsupported,
     OanVpErrorCode::VpRequestUnknown,
     OanVpErrorCode::VpRequestExpired,
+    OanVpErrorCode::VpRequestSignatureInvalid,
     OanVpErrorCode::VpChallengeMismatch,
     OanVpErrorCode::VpReplayDetected,
     OanVpErrorCode::VpAudienceMismatch,

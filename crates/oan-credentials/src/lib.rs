@@ -8,6 +8,7 @@
 pub mod credential_policy;
 pub mod credential_representation;
 pub mod delegation;
+pub mod infrastructure_admission;
 pub mod presentation;
 pub mod presentation_request;
 mod strict_json;
@@ -15,6 +16,7 @@ mod strict_json;
 pub use credential_policy::*;
 pub use credential_representation::*;
 pub use delegation::*;
+pub use infrastructure_admission::*;
 pub use presentation::*;
 pub use presentation_request::*;
 

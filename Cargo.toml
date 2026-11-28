@@ -12,6 +12,7 @@ members = [
     "crates/oan-client",
     "crates/oan-service-security",
     "crates/oan-publication-events",
+    "crates/oan-runtime-client",
     "crates/oan-semantic-recommender",
 ]
 resolver = "2"
@@ -54,6 +55,7 @@ oan-crypto = { path = "crates/oan-crypto", version = "1.2.1" }
 oan-did-oan = { path = "crates/oan-did-oan", version = "1.2.1" }
 oan-package = { path = "crates/oan-package", version = "1.2.1" }
 oan-protocol = { path = "crates/oan-protocol", version = "1.2.1" }
+oan-runtime-client = { path = "crates/oan-runtime-client", version = "1.2.1" }
 oan-semantic-recommender = { path = "crates/oan-semantic-recommender", version = "1.2.1" }
 oan-storage = { path = "crates/oan-storage", version = "1.2.1" }
 

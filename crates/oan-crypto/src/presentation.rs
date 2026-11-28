@@ -13,12 +13,20 @@ use crate::{
 
 pub const OAN_EDDSA_JCS_2026: &str = "oan-eddsa-jcs-2026";
 pub const OAN_SM2_SM3_JCS_2026: &str = "oan-sm2-sm3-jcs-2026";
+pub const OAN_PRESENTATION_REQUEST_SIGNATURE_V1: &str = "oan-presentation-request-signature-v1";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PresentationSignatureEnvelope<'a, T: Serialize, P: Serialize> {
     document: &'a T,
     proof_options: &'a P,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PresentationRequestSignatureEnvelope<'a, T: Serialize> {
+    profile: &'static str,
+    request: &'a T,
 }
 
 pub fn presentation_cryptosuite(suite: &CryptoSuite) -> &'static str {
@@ -40,6 +48,36 @@ pub fn presentation_signature_input<T: Serialize, P: Serialize>(
             proof_options,
         },
     )
+}
+
+pub fn presentation_request_signature_input<T: Serialize>(
+    request: &T,
+    suite: CryptoSuite,
+) -> Result<Vec<u8>, CryptoError> {
+    signature_input(
+        suite,
+        &PresentationRequestSignatureEnvelope {
+            profile: OAN_PRESENTATION_REQUEST_SIGNATURE_V1,
+            request,
+        },
+    )
+}
+
+pub fn sign_presentation_request<T: Serialize>(
+    request: &T,
+    signing_key: &SigningKey,
+) -> Result<String, CryptoError> {
+    let input = presentation_request_signature_input(request, signing_key.crypto_suite())?;
+    sign_bytes_multibase(signing_key, &input)
+}
+
+pub fn verify_presentation_request<T: Serialize>(
+    request: &T,
+    proof_value: &str,
+    verifying_key: &VerifyingKey,
+) -> Result<(), CryptoError> {
+    let input = presentation_request_signature_input(request, verifying_key.crypto_suite())?;
+    verify_bytes_multibase(verifying_key, &input, proof_value)
 }
 
 pub fn sign_presentation<T: Serialize, P: Serialize>(
