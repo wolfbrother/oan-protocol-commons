@@ -114,6 +114,10 @@ pub struct InfrastructureAdmissionGrant {
     pub verification_method_id: String,
     pub allowed_operations: Vec<InfrastructureOperation>,
     pub authorized_domains: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorized_credential_types: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_status_endpoint: Option<String>,
     pub endpoint: String,
     pub credential_digests: Vec<String>,
     pub governance_version: String,
@@ -351,6 +355,45 @@ impl InfrastructureAdmissionGrant {
             if normalize_domain(domain).as_deref() != Ok(domain.as_str()) {
                 return Err("admission_request_malformed".to_owned());
             }
+        }
+        let issuer_scope_is_valid =
+            self.authorized_credential_types
+                .as_ref()
+                .is_some_and(|values| {
+                    !values.is_empty()
+                        && values.len() <= 64
+                        && values
+                            .iter()
+                            .all(|value| bounded(value, 1, 256) && value == value.trim())
+                        && !has_duplicates(values)
+                })
+                && self
+                    .credential_status_endpoint
+                    .as_deref()
+                    .is_some_and(|value| normalize_https_endpoint(value).as_deref() == Ok(value));
+        let operations_match_role = self.allowed_operations.iter().all(|operation| {
+            matches!(
+                (&self.role, operation),
+                (
+                    InfrastructureNodeRole::Registrar,
+                    InfrastructureOperation::RootResourcesVerifyAndPublish
+                ) | (
+                    InfrastructureNodeRole::Discovery,
+                    InfrastructureOperation::DiscoveryResourcesSyncAuthorized
+                        | InfrastructureOperation::DiscoveryResourcesSyncConfirm
+                ) | (
+                    InfrastructureNodeRole::VcIssuer,
+                    InfrastructureOperation::VcIssuerCredentialsIssue
+                        | InfrastructureOperation::VcIssuerStatusSync
+                )
+            )
+        });
+        if matches!(self.role, InfrastructureNodeRole::VcIssuer) != issuer_scope_is_valid
+            || (matches!(self.role, InfrastructureNodeRole::VcIssuer)
+                && !self.authorized_domains.is_empty())
+            || !operations_match_role
+        {
+            return Err("admission_role_scope_mismatch".to_owned());
         }
         validate_proof(&self.proof, &self.root_did, "assertionMethod")
     }

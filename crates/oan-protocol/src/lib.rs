@@ -455,6 +455,15 @@ pub struct InfrastructureAuthorizationVcIssuePayload {
     pub authorized_domains: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    #[serde(rename = "vcIssuerPolicy", skip_serializing_if = "Option::is_none")]
+    pub vc_issuer_policy: Option<VcIssuerAuthorizationPolicy>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VcIssuerAuthorizationPolicy {
+    pub authorized_credential_types: Vec<String>,
+    pub credential_status_endpoint: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -56,6 +56,11 @@ pub enum CredentialError {
 pub type CredentialProof = OanCredentialProof;
 
 pub const VC_INFRASTRUCTURE_AUTHORIZATION: &str = "OANInfrastructureAuthorizationCredential";
+pub const VC_ISSUER_AUTHORIZATION: &str = "OANVCIssuerAuthorizationCredential";
+pub const VC_ISSUER_AUTHORIZATION_SCHEMA: &str =
+    "https://www.openagenet.xyz/schemas/infrastructure-admission/vc-issuer-authorization-credential-v1";
+pub const VC_INFRASTRUCTURE_AUTHORIZATION_STATUS: &str =
+    "OANChainGovernanceBackedAuthorizationStatus2026";
 pub const VC_RESOURCE_REGISTRATION: &str = "OANResourceRegistrationCredential";
 pub const VC_BUSINESS_FACT: &str = "OANBusinessFactCredential";
 pub const VC_QUALIFICATION: &str = "OANQualificationCredential";
@@ -129,6 +134,21 @@ pub struct InfrastructureAuthorizationCredentialSubject {
     pub authorized_domains: Vec<String>,
     #[serde(rename = "didDocumentHash")]
     pub did_document_hash: String,
+    #[serde(
+        rename = "authorizedCredentialTypes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub authorized_credential_types: Option<Vec<String>>,
+    #[serde(
+        rename = "credentialStatusEndpoint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub credential_status_endpoint: Option<String>,
+    #[serde(
+        rename = "governancePolicyHash",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub governance_policy_hash: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -514,9 +534,11 @@ where
 pub fn validate_infrastructure_authorization_credential(
     credential: &OanInfrastructureAuthorizationCredential,
 ) -> Result<(), CredentialError> {
-    if credential.credential_type.as_slice()
-        != ["VerifiableCredential", VC_INFRASTRUCTURE_AUTHORIZATION]
-    {
+    let is_infrastructure = credential.credential_type.as_slice()
+        == ["VerifiableCredential", VC_INFRASTRUCTURE_AUTHORIZATION];
+    let is_vc_issuer =
+        credential.credential_type.as_slice() == ["VerifiableCredential", VC_ISSUER_AUTHORIZATION];
+    if !is_infrastructure && !is_vc_issuer {
         return Err(CredentialError::InvalidType);
     }
     let subject = &credential.credential_subject;
@@ -531,6 +553,73 @@ pub fn validate_infrastructure_authorization_credential(
         return Err(CredentialError::InvalidSubject);
     }
     if subject.id.is_empty() || subject.did_document_hash.is_empty() {
+        return Err(CredentialError::InvalidSubject);
+    }
+    let has_issuer_scope = subject
+        .authorized_credential_types
+        .as_ref()
+        .is_some_and(|values| {
+            !values.is_empty()
+                && values.len() <= 64
+                && values.iter().all(|value| {
+                    !value.trim().is_empty() && value == value.trim() && value.len() <= 256
+                })
+                && values.windows(2).all(|pair| pair[0] < pair[1])
+        })
+        && subject
+            .credential_status_endpoint
+            .as_deref()
+            .is_some_and(|value| {
+                value.len() <= 2048
+                    && oan_protocol::infrastructure_admission::normalize_https_endpoint(value)
+                        .as_deref()
+                        == Ok(value)
+            })
+        && subject
+            .governance_policy_hash
+            .as_deref()
+            .is_some_and(|value| {
+                value.len() == 71
+                    && value.starts_with("sha256:")
+                    && value[7..]
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            });
+    let has_issuer_schema = credential.credential_schema.as_ref().is_some_and(|schema| {
+        schema.id == VC_ISSUER_AUTHORIZATION_SCHEMA && schema.schema_type == "JsonSchema2020"
+    });
+    let has_issuer_endpoint = subject.endpoint.as_deref().is_some_and(|value| {
+        oan_protocol::infrastructure_admission::normalize_https_endpoint(value).as_deref()
+            == Ok(value)
+    });
+    let has_issuer_document_hash = subject.did_document_hash.len() == 71
+        && subject.did_document_hash.starts_with("sha256:")
+        && subject.did_document_hash[7..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    let has_issuer_status = credential.credential_status.as_ref().is_some_and(|status| {
+        status.status_type == VC_INFRASTRUCTURE_AUTHORIZATION_STATUS
+            && status.credential_id.as_deref() == credential.id.as_deref()
+            && status.subject_did.as_deref() == Some(subject.id.as_str())
+            && status.issuer_did.as_deref() == Some(credential.issuer.as_str())
+    });
+    if is_vc_issuer
+        && (subject.role != "vc_issuer"
+            || !subject.authorized_domains.is_empty()
+            || !has_issuer_endpoint
+            || !has_issuer_document_hash
+            || !has_issuer_scope
+            || !has_issuer_schema
+            || !has_issuer_status)
+    {
+        return Err(CredentialError::InvalidSubject);
+    }
+    if !is_vc_issuer
+        && (subject.role == "vc_issuer"
+            || subject.authorized_credential_types.is_some()
+            || subject.credential_status_endpoint.is_some()
+            || subject.governance_policy_hash.is_some())
+    {
         return Err(CredentialError::InvalidSubject);
     }
     Ok(())

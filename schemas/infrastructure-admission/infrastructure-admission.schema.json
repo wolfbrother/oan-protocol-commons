@@ -69,12 +69,22 @@
         "subjectDid": { "$ref": "#/$defs/did" }, "role": { "enum": ["registrar", "discovery", "vc_issuer"] }, "instanceId": { "type": "string" },
         "bootId": { "type": "string", "minLength": 16 }, "verificationMethodId": { "type": "string" },
         "allowedOperations": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/operation" } },
-        "authorizedDomains": { "$ref": "#/$defs/uniqueStrings" }, "endpoint": { "type": "string", "format": "uri", "pattern": "^https://" },
+        "authorizedDomains": { "$ref": "#/$defs/uniqueStrings" },
+        "authorizedCredentialTypes": { "$ref": "#/$defs/nonEmptyUniqueStrings" },
+        "credentialStatusEndpoint": { "type": "string", "format": "uri", "pattern": "^https://" },
+        "endpoint": { "type": "string", "format": "uri", "pattern": "^https://" },
         "credentialDigests": { "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": { "$ref": "#/$defs/digest" } },
         "governanceVersion": { "type": "string" }, "policyVersion": { "type": "string" }, "credentialPolicyVersion": { "type": "string" }, "admissionEpoch": { "type": "integer", "minimum": 0 },
         "issuedAt": { "$ref": "#/$defs/timestamp" }, "expiresAt": { "$ref": "#/$defs/timestamp" }, "reauthenticateAfter": { "$ref": "#/$defs/timestamp" },
         "rootDid": { "$ref": "#/$defs/did" }, "proof": { "$ref": "#/$defs/proof" }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "role": { "const": "vc_issuer" } }, "required": ["role"] },
+          "then": { "required": ["authorizedCredentialTypes", "credentialStatusEndpoint"] },
+          "else": { "not": { "anyOf": [ { "required": ["authorizedCredentialTypes"] }, { "required": ["credentialStatusEndpoint"] } ] } }
+        }
+      ]
     },
     "binding": {
       "type": "object", "additionalProperties": false,

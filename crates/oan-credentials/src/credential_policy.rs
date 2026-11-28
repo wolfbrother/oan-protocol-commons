@@ -6,8 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    VC_AUDIT_RESULT, VC_BUSINESS_FACT, VC_INFRASTRUCTURE_AUTHORIZATION, VC_QUALIFICATION,
-    VC_RESOURCE_REGISTRATION, VC_SELF_CLAIMED_CAPABILITY,
+    VC_AUDIT_RESULT, VC_BUSINESS_FACT, VC_INFRASTRUCTURE_AUTHORIZATION, VC_ISSUER_AUTHORIZATION,
+    VC_QUALIFICATION, VC_RESOURCE_REGISTRATION, VC_SELF_CLAIMED_CAPABILITY,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,7 +101,7 @@ pub fn builtin_credential_policy(credential_type: &str) -> Option<CredentialType
         "/credentialStatus".to_owned(),
     ];
     let (mode, require_status, relationship, purposes) = match credential_type {
-        VC_INFRASTRUCTURE_AUTHORIZATION => (
+        VC_INFRASTRUCTURE_AUTHORIZATION | VC_ISSUER_AUTHORIZATION => (
             IssuerAuthorizationMode::Both,
             true,
             HolderRelationshipMode::SubjectControllerOrDelegated,
