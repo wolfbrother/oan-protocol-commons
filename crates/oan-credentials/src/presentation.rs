@@ -3,8 +3,6 @@
 // Initial author: JINLIANG XU
 // Email: jlxufly@gmail.com
 
-//! OAN VP Profile v1 model, signing and deterministic binding checks.
-
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};

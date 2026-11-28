@@ -3,8 +3,6 @@
 // Initial author: JINLIANG XU
 // Email: jlxufly@gmail.com
 
-//! OAN Presentation Request v1 wire model and deterministic validation.
-
 use chrono::{DateTime, Duration, Utc};
 use oan_crypto::presentation::presentation_sha256_digest;
 use serde::{Deserialize, Serialize};
@@ -57,9 +55,6 @@ pub struct OanCredentialRequirement {
     pub required_claims: Vec<String>,
 }
 
-/// One independently satisfiable request item. Top-level items are combined
-/// with AND; alternatives inside `oneOf` are combined with OR. Nested `oneOf`
-/// groups are intentionally not part of Profile v1.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum OanCredentialRequirementItem {
@@ -246,12 +241,6 @@ impl OanCredentialRequirementItem {
     }
 }
 
-/// Evaluates only the deterministic request predicates. It does not establish
-/// issuer trust or validate credential proofs/status; callers must do those
-/// checks independently and pass only credentials that remain eligible.
-/// A credential is consumed by at most one top-level required item in Profile
-/// v1, preventing one multi-type credential from silently satisfying several
-/// independent requirements.
 pub fn required_credentials_satisfied(
     request: &OanPresentationRequest,
     credentials: &[Value],

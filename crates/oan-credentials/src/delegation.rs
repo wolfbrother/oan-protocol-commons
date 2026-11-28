@@ -3,8 +3,6 @@
 // Initial author: JINLIANG XU
 // Email: jlxufly@gmail.com
 
-//! Deterministic OAN delegation credential subject and resolved-chain checks.
-
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};

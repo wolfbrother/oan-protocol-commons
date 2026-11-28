@@ -1,10 +1,7 @@
 // Copyright (c) 2026 OpenAgenet contributors
-
-//! Explicit boundary between existing OAN credentials and VCDM v2 credentials.
-//!
-//! Classification never rewrites signed material. Existing OAN-native credentials
-//! require an explicit adapter that either reissues a VCDM v2 credential or wraps
-//! the original secured representation in an enveloped credential.
+//
+// Initial author: JINLIANG XU
+// Email: jlxufly@gmail.com
 
 use serde_json::Value;
 use thiserror::Error;

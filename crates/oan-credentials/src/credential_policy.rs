@@ -3,8 +3,6 @@
 // Initial author: JINLIANG XU
 // Email: jlxufly@gmail.com
 
-//! Versioned, deterministic credential policy metadata for VP selection.
-
 use serde::{Deserialize, Serialize};
 
 use crate::{

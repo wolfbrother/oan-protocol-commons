@@ -146,10 +146,6 @@ pub async fn sign_oan_data_integrity(
     let input: DataIntegrityDocument = serde_json::from_value(document)
         .map_err(|error| CryptoError::StandardDataIntegrity(error.to_string()))?;
     let context_loader = oan_data_integrity_context_loader()?;
-    // The strongly typed OAN proof model serializes UTC timestamps with three
-    // fractional digits. Freeze that lexical form before signing; otherwise
-    // SSI's `now_ms()` may emit `.53Z`, which becomes `.530Z` after a
-    // deserialize/serialize round trip and invalidates the signature.
     let created = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let mut proof_options = ProofOptions::from_method(method_id.clone().into());
     proof_options.created = Some(

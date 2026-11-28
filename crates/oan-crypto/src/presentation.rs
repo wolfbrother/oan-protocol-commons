@@ -3,12 +3,6 @@
 // Initial author: JINLIANG XU
 // Email: jlxufly@gmail.com
 
-//! Deterministic primitives used by the OAN VP profile.
-//!
-//! These helpers deliberately use an OAN-named canonical-JSON profile. They do
-//! not claim compatibility with `eddsa-rdfc-2022` or any RDF canonicalization
-//! suite. Higher layers own the VP wire model and policy decisions.
-
 use oan_core::CryptoSuite;
 use serde::Serialize;
 
