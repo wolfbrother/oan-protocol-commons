@@ -5,6 +5,7 @@
 
 //! Credential models and verification helpers.
 
+pub mod credential_issuance;
 pub mod credential_policy;
 pub mod credential_representation;
 pub mod data_integrity;
@@ -15,6 +16,7 @@ pub mod presentation;
 pub mod presentation_request;
 mod strict_json;
 
+pub use credential_issuance::*;
 pub use credential_policy::*;
 pub use credential_representation::*;
 pub use data_integrity::*;

@@ -21,6 +21,7 @@ pub const PURPOSE_RESOURCE_REGISTRATION: &str = "resource-registration";
 pub const PURPOSE_CONTROLLER_AUTHORIZATION_REGISTRATION: &str =
     "resource-registration-controller-authorization";
 pub const PURPOSE_REGISTRATION_CREDENTIAL_QUERY: &str = "registration-credential-query";
+pub const PURPOSE_REGISTRATION_CREDENTIAL_ISSUE: &str = "registration-credential-issue";
 pub const PROTOCOL_REGISTRATION_CREDENTIAL_QUERY_V1: &str = "oan-registration-credential-query-v1";
 pub const PURPOSE_VERIFY_AND_PUBLISH: &str = "verify-and-publish";
 pub const PURPOSE_CDN_PUBLISH: &str = "cdn-publish";
@@ -31,6 +32,46 @@ pub const PATH_ROOT_INFRASTRUCTURE_AUTHORIZATION_VCS_ISSUE: &str =
     "/root/infrastructure/authorization-vcs/issue";
 pub const PATH_CDN_RESOURCES: &str = "/cdn/resources";
 pub const PATH_CDN_RESOURCES_BATCH: &str = "/cdn/resources/batch";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialIssueOperation {
+    InitialIssue,
+    Reissue,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CredentialIssueControl {
+    pub operation: CredentialIssueOperation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_credential_id: Option<String>,
+    pub idempotency_key: String,
+}
+
+impl CredentialIssueControl {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(16..=256).contains(&self.idempotency_key.len())
+            || self.idempotency_key.trim() != self.idempotency_key
+        {
+            return Err("credential_issue_idempotency_key_invalid".to_owned());
+        }
+        match self.operation {
+            CredentialIssueOperation::InitialIssue if self.current_credential_id.is_some() => {
+                Err("credential_issue_operation_conflict".to_owned())
+            }
+            CredentialIssueOperation::Reissue
+                if self
+                    .current_credential_id
+                    .as_deref()
+                    .is_none_or(str::is_empty) =>
+            {
+                Err("credential_issue_operation_conflict".to_owned())
+            }
+            _ => Ok(()),
+        }
+    }
+}
 
 /// Checks the current did:oan routing relationship for a resource submitted by a
 /// registrar.  This is a syntactic admission check only; authorization and
@@ -457,6 +498,7 @@ pub struct InfrastructureAuthorizationVcIssuePayload {
     pub endpoint: Option<String>,
     #[serde(rename = "vcIssuerPolicy", skip_serializing_if = "Option::is_none")]
     pub vc_issuer_policy: Option<VcIssuerAuthorizationPolicy>,
+    pub issuance: CredentialIssueControl,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
