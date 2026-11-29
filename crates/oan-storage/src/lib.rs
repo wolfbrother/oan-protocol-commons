@@ -6,8 +6,8 @@
 //! Storage helpers for local OpenAgenet nodes.
 
 use futures_util::TryStreamExt;
-use serde::{de::DeserializeOwned, Serialize};
-use sqlx::{Executor, Pool, Postgres, QueryBuilder, Sqlite};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use sqlx::{Executor, Pool, Postgres, QueryBuilder, Row, Sqlite};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,6 +39,14 @@ pub enum StorageError {
     PageScanTooLarge { actual: usize, maximum: usize },
     #[error("invalid query limits: {reason}")]
     InvalidQueryLimits { reason: &'static str },
+    #[error("credential issuer writes are fenced for scope {scope}")]
+    CredentialIssuerWritesFenced { scope: String },
+    #[error("credential issuer lease is held by another writer for scope {scope}")]
+    CredentialIssuerLeaseUnavailable { scope: String },
+    #[error("credential issuer fencing token is stale for scope {scope}")]
+    CredentialIssuerFencingTokenStale { scope: String },
+    #[error("invalid credential issuer configuration: {reason}")]
+    InvalidCredentialIssuerConfiguration { reason: &'static str },
 }
 
 pub const DEFAULT_PAGE_SIZE: u32 = 100;
@@ -240,6 +248,401 @@ pub struct PostgresJsonStore {
 pub enum DatabaseStore {
     Sqlite(SqliteJsonStore),
     Postgres(PostgresJsonStore),
+}
+
+const CREDENTIAL_ISSUER_COORDINATION_TABLE: &str = "credential_issuer_coordination";
+
+#[derive(Clone, Debug)]
+pub enum CredentialIssuerCoordinator {
+    Sqlite(SqliteJsonStore),
+    Postgres(PostgresJsonStore),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CredentialIssuerLease {
+    pub scope: String,
+    pub owner: String,
+    pub fencing_token: i64,
+    pub lease_expires_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CredentialIssuerCoordinationStatus {
+    pub scope: String,
+    pub writes_enabled: bool,
+    pub lease_owner: Option<String>,
+    pub fencing_token: i64,
+    pub lease_expires_at_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CredentialIssuerWriter {
+    coordinator: CredentialIssuerCoordinator,
+    scope: String,
+    owner: String,
+    ttl_ms: i64,
+}
+
+impl CredentialIssuerWriter {
+    pub fn new(
+        coordinator: CredentialIssuerCoordinator,
+        scope: impl Into<String>,
+        owner: impl Into<String>,
+        ttl_ms: i64,
+    ) -> Result<Self, StorageError> {
+        let scope = scope.into();
+        let owner = owner.into();
+        if scope.trim().is_empty() {
+            return Err(StorageError::InvalidCredentialIssuerConfiguration {
+                reason: "scope is required",
+            });
+        }
+        if owner.trim().is_empty() {
+            return Err(StorageError::InvalidCredentialIssuerConfiguration {
+                reason: "instance id is required",
+            });
+        }
+        if ttl_ms < 5_000 {
+            return Err(StorageError::InvalidCredentialIssuerConfiguration {
+                reason: "lease ttl must be at least 5000 milliseconds",
+            });
+        }
+        Ok(Self {
+            coordinator,
+            scope,
+            owner,
+            ttl_ms,
+        })
+    }
+
+    pub async fn from_environment(
+        sqlite: Option<&SqliteJsonStore>,
+        postgres: Option<&PostgresJsonStore>,
+        scope: &str,
+    ) -> Result<Option<Self>, StorageError> {
+        let mode = env::var("OAN_CREDENTIAL_ISSUER_COORDINATION_MODE")
+            .unwrap_or_else(|_| "disabled".to_owned());
+        if mode == "disabled" {
+            return Ok(None);
+        }
+        if mode != "required" {
+            return Err(StorageError::InvalidCredentialIssuerConfiguration {
+                reason: "coordination mode must be disabled or required",
+            });
+        }
+        let owner = env::var("OAN_CREDENTIAL_ISSUER_INSTANCE_ID").map_err(|_| {
+            StorageError::InvalidCredentialIssuerConfiguration {
+                reason: "instance id is required",
+            }
+        })?;
+        let ttl_ms = match env::var("OAN_CREDENTIAL_ISSUER_LEASE_TTL_MS") {
+            Ok(value) => value.parse::<i64>().map_err(|_| {
+                StorageError::InvalidCredentialIssuerConfiguration {
+                    reason: "lease ttl must be an integer",
+                }
+            })?,
+            Err(_) => 30_000,
+        };
+        let coordinator = if let Some(store) = sqlite {
+            CredentialIssuerCoordinator::sqlite(store.clone())
+        } else if let Some(store) = postgres {
+            CredentialIssuerCoordinator::postgres(store.clone())
+        } else {
+            return Err(StorageError::InvalidCredentialIssuerConfiguration {
+                reason: "database is required",
+            });
+        };
+        coordinator.initialize().await?;
+        Self::new(coordinator, scope, owner, ttl_ms).map(Some)
+    }
+
+    pub async fn acquire(&self, now_ms: i64) -> Result<CredentialIssuerLease, StorageError> {
+        self.coordinator
+            .acquire_or_renew(&self.scope, &self.owner, now_ms, self.ttl_ms)
+            .await
+    }
+
+    pub async fn assert_current(
+        &self,
+        lease: &CredentialIssuerLease,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        self.coordinator.assert_current(lease, now_ms).await
+    }
+}
+
+impl CredentialIssuerCoordinator {
+    pub fn sqlite(store: SqliteJsonStore) -> Self {
+        Self::Sqlite(store)
+    }
+
+    pub fn postgres(store: PostgresJsonStore) -> Self {
+        Self::Postgres(store)
+    }
+
+    pub async fn initialize(&self) -> Result<(), StorageError> {
+        match self {
+            Self::Sqlite(store) => {
+                sqlx::query(&format!(
+                    "CREATE TABLE IF NOT EXISTS {CREDENTIAL_ISSUER_COORDINATION_TABLE} (\
+                     scope TEXT PRIMARY KEY, writes_enabled INTEGER NOT NULL DEFAULT 0, \
+                     lease_owner TEXT, fencing_token INTEGER NOT NULL DEFAULT 0, \
+                     lease_expires_at_ms INTEGER, updated_at_ms INTEGER NOT NULL)"
+                ))
+                .execute(store.pool())
+                .await?;
+            }
+            Self::Postgres(store) => {
+                sqlx::query(&format!(
+                    "CREATE TABLE IF NOT EXISTS {CREDENTIAL_ISSUER_COORDINATION_TABLE} (\
+                     scope TEXT PRIMARY KEY, writes_enabled BOOLEAN NOT NULL DEFAULT FALSE, \
+                     lease_owner TEXT, fencing_token BIGINT NOT NULL DEFAULT 0, \
+                     lease_expires_at_ms BIGINT, updated_at_ms BIGINT NOT NULL)"
+                ))
+                .execute(store.pool())
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn set_writes_enabled(
+        &self,
+        scope: &str,
+        enabled: bool,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        match self {
+            Self::Sqlite(store) => {
+                sqlx::query(&format!(
+                    "INSERT INTO {CREDENTIAL_ISSUER_COORDINATION_TABLE} \
+                     (scope, writes_enabled, fencing_token, updated_at_ms) VALUES (?1, ?2, 0, ?3) \
+                     ON CONFLICT(scope) DO UPDATE SET writes_enabled = excluded.writes_enabled, \
+                     lease_owner = CASE WHEN excluded.writes_enabled = 0 THEN NULL ELSE lease_owner END, \
+                     lease_expires_at_ms = CASE WHEN excluded.writes_enabled = 0 THEN NULL ELSE lease_expires_at_ms END, \
+                     fencing_token = CASE WHEN excluded.writes_enabled = 0 THEN fencing_token + 1 ELSE fencing_token END, \
+                     updated_at_ms = excluded.updated_at_ms"
+                ))
+                .bind(scope)
+                .bind(if enabled { 1 } else { 0 })
+                .bind(now_ms)
+                .execute(store.pool())
+                .await?;
+            }
+            Self::Postgres(store) => {
+                sqlx::query(&format!(
+                    "INSERT INTO {CREDENTIAL_ISSUER_COORDINATION_TABLE} \
+                     (scope, writes_enabled, fencing_token, updated_at_ms) VALUES ($1, $2, 0, $3) \
+                     ON CONFLICT(scope) DO UPDATE SET writes_enabled = EXCLUDED.writes_enabled, \
+                     lease_owner = CASE WHEN EXCLUDED.writes_enabled = FALSE THEN NULL ELSE {CREDENTIAL_ISSUER_COORDINATION_TABLE}.lease_owner END, \
+                     lease_expires_at_ms = CASE WHEN EXCLUDED.writes_enabled = FALSE THEN NULL ELSE {CREDENTIAL_ISSUER_COORDINATION_TABLE}.lease_expires_at_ms END, \
+                     fencing_token = CASE WHEN EXCLUDED.writes_enabled = FALSE THEN {CREDENTIAL_ISSUER_COORDINATION_TABLE}.fencing_token + 1 ELSE {CREDENTIAL_ISSUER_COORDINATION_TABLE}.fencing_token END, \
+                     updated_at_ms = EXCLUDED.updated_at_ms"
+                ))
+                .bind(scope)
+                .bind(enabled)
+                .bind(now_ms)
+                .execute(store.pool())
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn acquire_or_renew(
+        &self,
+        scope: &str,
+        owner: &str,
+        now_ms: i64,
+        ttl_ms: i64,
+    ) -> Result<CredentialIssuerLease, StorageError> {
+        let expires_at = now_ms.saturating_add(ttl_ms.max(1));
+        let row = match self {
+            Self::Sqlite(store) => {
+                sqlx::query(&format!(
+                    "UPDATE {CREDENTIAL_ISSUER_COORDINATION_TABLE} SET \
+                     fencing_token = CASE WHEN lease_owner = ?2 AND lease_expires_at_ms > ?3 THEN fencing_token ELSE fencing_token + 1 END, \
+                     lease_owner = ?2, lease_expires_at_ms = ?4, updated_at_ms = ?3 \
+                     WHERE scope = ?1 AND writes_enabled = 1 AND \
+                     (lease_owner = ?2 OR lease_owner IS NULL OR lease_expires_at_ms <= ?3) \
+                     RETURNING lease_owner, fencing_token, lease_expires_at_ms"
+                ))
+                .bind(scope)
+                .bind(owner)
+                .bind(now_ms)
+                .bind(expires_at)
+                .fetch_optional(store.pool())
+                .await?
+                .map(|row| (row.get::<String, _>(0), row.get::<i64, _>(1), row.get::<i64, _>(2)))
+            }
+            Self::Postgres(store) => {
+                sqlx::query(&format!(
+                    "UPDATE {CREDENTIAL_ISSUER_COORDINATION_TABLE} SET \
+                     fencing_token = CASE WHEN lease_owner = $2 AND lease_expires_at_ms > $3 THEN fencing_token ELSE fencing_token + 1 END, \
+                     lease_owner = $2, lease_expires_at_ms = $4, updated_at_ms = $3 \
+                     WHERE scope = $1 AND writes_enabled = TRUE AND \
+                     (lease_owner = $2 OR lease_owner IS NULL OR lease_expires_at_ms <= $3) \
+                     RETURNING lease_owner, fencing_token, lease_expires_at_ms"
+                ))
+                .bind(scope)
+                .bind(owner)
+                .bind(now_ms)
+                .bind(expires_at)
+                .fetch_optional(store.pool())
+                .await?
+                .map(|row| (row.get::<String, _>(0), row.get::<i64, _>(1), row.get::<i64, _>(2)))
+            }
+        };
+        if let Some((owner, fencing_token, lease_expires_at_ms)) = row {
+            return Ok(CredentialIssuerLease {
+                scope: scope.to_owned(),
+                owner,
+                fencing_token,
+                lease_expires_at_ms,
+            });
+        }
+        let status = self.status(scope).await?;
+        match status {
+            None => Err(StorageError::CredentialIssuerWritesFenced {
+                scope: scope.to_owned(),
+            }),
+            Some(status) if !status.writes_enabled => {
+                Err(StorageError::CredentialIssuerWritesFenced {
+                    scope: scope.to_owned(),
+                })
+            }
+            _ => Err(StorageError::CredentialIssuerLeaseUnavailable {
+                scope: scope.to_owned(),
+            }),
+        }
+    }
+
+    pub async fn assert_current(
+        &self,
+        lease: &CredentialIssuerLease,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        let valid = match self {
+            Self::Sqlite(store) => {
+                sqlx::query_scalar::<_, i64>(&format!(
+                    "SELECT COUNT(*) FROM {CREDENTIAL_ISSUER_COORDINATION_TABLE} WHERE \
+                 scope = ?1 AND writes_enabled = 1 AND lease_owner = ?2 AND \
+                 fencing_token = ?3 AND lease_expires_at_ms > ?4"
+                ))
+                .bind(&lease.scope)
+                .bind(&lease.owner)
+                .bind(lease.fencing_token)
+                .bind(now_ms)
+                .fetch_one(store.pool())
+                .await?
+                    > 0
+            }
+            Self::Postgres(store) => {
+                sqlx::query_scalar::<_, i64>(&format!(
+                    "SELECT COUNT(*) FROM {CREDENTIAL_ISSUER_COORDINATION_TABLE} WHERE \
+                 scope = $1 AND writes_enabled = TRUE AND lease_owner = $2 AND \
+                 fencing_token = $3 AND lease_expires_at_ms > $4"
+                ))
+                .bind(&lease.scope)
+                .bind(&lease.owner)
+                .bind(lease.fencing_token)
+                .bind(now_ms)
+                .fetch_one(store.pool())
+                .await?
+                    > 0
+            }
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(StorageError::CredentialIssuerFencingTokenStale {
+                scope: lease.scope.clone(),
+            })
+        }
+    }
+
+    pub async fn release(
+        &self,
+        lease: &CredentialIssuerLease,
+        now_ms: i64,
+    ) -> Result<bool, StorageError> {
+        let affected = match self {
+            Self::Sqlite(store) => sqlx::query(&format!(
+                "UPDATE {CREDENTIAL_ISSUER_COORDINATION_TABLE} SET lease_owner = NULL, \
+                 lease_expires_at_ms = NULL, fencing_token = fencing_token + 1, updated_at_ms = ?4 \
+                 WHERE scope = ?1 AND lease_owner = ?2 AND fencing_token = ?3"
+            ))
+            .bind(&lease.scope)
+            .bind(&lease.owner)
+            .bind(lease.fencing_token)
+            .bind(now_ms)
+            .execute(store.pool())
+            .await?
+            .rows_affected(),
+            Self::Postgres(store) => sqlx::query(&format!(
+                "UPDATE {CREDENTIAL_ISSUER_COORDINATION_TABLE} SET lease_owner = NULL, \
+                 lease_expires_at_ms = NULL, fencing_token = fencing_token + 1, updated_at_ms = $4 \
+                 WHERE scope = $1 AND lease_owner = $2 AND fencing_token = $3"
+            ))
+            .bind(&lease.scope)
+            .bind(&lease.owner)
+            .bind(lease.fencing_token)
+            .bind(now_ms)
+            .execute(store.pool())
+            .await?
+            .rows_affected(),
+        };
+        Ok(affected == 1)
+    }
+
+    pub async fn status(
+        &self,
+        scope: &str,
+    ) -> Result<Option<CredentialIssuerCoordinationStatus>, StorageError> {
+        let row = match self {
+            Self::Sqlite(store) => sqlx::query(&format!(
+                "SELECT writes_enabled, lease_owner, fencing_token, lease_expires_at_ms \
+                 FROM {CREDENTIAL_ISSUER_COORDINATION_TABLE} WHERE scope = ?1"
+            ))
+            .bind(scope)
+            .fetch_optional(store.pool())
+            .await?
+            .map(|row| {
+                (
+                    row.get::<i64, _>(0) != 0,
+                    row.get::<Option<String>, _>(1),
+                    row.get::<i64, _>(2),
+                    row.get::<Option<i64>, _>(3),
+                )
+            }),
+            Self::Postgres(store) => sqlx::query(&format!(
+                "SELECT writes_enabled, lease_owner, fencing_token, lease_expires_at_ms \
+                 FROM {CREDENTIAL_ISSUER_COORDINATION_TABLE} WHERE scope = $1"
+            ))
+            .bind(scope)
+            .fetch_optional(store.pool())
+            .await?
+            .map(|row| {
+                (
+                    row.get::<bool, _>(0),
+                    row.get::<Option<String>, _>(1),
+                    row.get::<i64, _>(2),
+                    row.get::<Option<i64>, _>(3),
+                )
+            }),
+        };
+        Ok(row.map(
+            |(writes_enabled, lease_owner, fencing_token, lease_expires_at_ms)| {
+                CredentialIssuerCoordinationStatus {
+                    scope: scope.to_owned(),
+                    writes_enabled,
+                    lease_owner,
+                    fencing_token,
+                    lease_expires_at_ms,
+                }
+            },
+        ))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
