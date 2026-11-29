@@ -121,6 +121,8 @@ pub struct OanPresentationContext {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OanPresentationProof {
+    #[serde(rename = "@context")]
+    pub context: Vec<String>,
     #[serde(rename = "type")]
     pub proof_type: String,
     pub cryptosuite: String,
@@ -135,6 +137,8 @@ pub struct OanPresentationProof {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OanPresentationProofOptions<'a> {
+    #[serde(rename = "@context")]
+    pub context: &'a [String],
     #[serde(rename = "type")]
     pub proof_type: &'a str,
     pub cryptosuite: &'a str,
@@ -417,7 +421,8 @@ impl OanVerifiablePresentation {
             return Err(PresentationError::Expired);
         }
         if let Some(proof) = &self.proof {
-            if proof.proof_type != "DataIntegrityProof"
+            if proof.context != [crate::VC_CONTEXT.to_owned(), OAN_VP_CONTEXT.to_owned()]
+                || proof.proof_type != "DataIntegrityProof"
                 || !matches!(
                     proof.cryptosuite.as_str(),
                     EDDSA_JCS_2022 | OAN_SM2_SM3_JCS_2026
@@ -550,7 +555,9 @@ pub fn sign_presentation(
     }
     verify_presentation_bindings(&presentation, request)?;
     let cryptosuite = presentation_cryptosuite(&signing_key.crypto_suite());
+    let context = vec![crate::VC_CONTEXT.to_owned(), OAN_VP_CONTEXT.to_owned()];
     let options = OanPresentationProofOptions {
+        context: &context,
         proof_type: "DataIntegrityProof",
         cryptosuite,
         created,
@@ -561,6 +568,7 @@ pub fn sign_presentation(
     };
     let proof_value = sign_presentation_bytes(&presentation, &options, signing_key)?;
     presentation.proof = Some(OanPresentationProof {
+        context: context.clone(),
         proof_type: options.proof_type.to_owned(),
         cryptosuite: options.cryptosuite.to_owned(),
         created: options.created,
@@ -600,6 +608,7 @@ pub fn verify_presentation_proof(
         ..presentation.clone()
     };
     let options = OanPresentationProofOptions {
+        context: &proof.context,
         proof_type: &proof.proof_type,
         cryptosuite: &proof.cryptosuite,
         created: proof.created,

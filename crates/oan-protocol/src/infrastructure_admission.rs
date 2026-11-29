@@ -600,7 +600,7 @@ fn has_duplicates<T: PartialEq>(values: &[T]) -> bool {
 }
 
 fn bounded(value: &str, min: usize, max: usize) -> bool {
-    (min..=max).contains(&value.as_bytes().len())
+    (min..=max).contains(&value.len())
 }
 
 fn is_sha256_digest(value: &str) -> bool {

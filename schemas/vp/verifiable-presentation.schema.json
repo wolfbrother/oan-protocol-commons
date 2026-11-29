@@ -34,8 +34,9 @@
     "proof": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "cryptosuite", "created", "verificationMethod", "proofPurpose", "challenge", "domain", "proofValue"],
+      "required": ["@context", "type", "cryptosuite", "created", "verificationMethod", "proofPurpose", "challenge", "domain", "proofValue"],
       "properties": {
+        "@context": { "const": ["https://www.w3.org/ns/credentials/v2", "https://www.openagenet.xyz/ns/credentials"] },
         "type": { "const": "DataIntegrityProof" },
         "cryptosuite": { "enum": ["eddsa-jcs-2022", "oan-sm2-sm3-jcs-2026"] },
         "created": { "type": "string", "format": "date-time" },

@@ -21,6 +21,8 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CredentialDataIntegrityProof {
+    #[serde(rename = "@context")]
+    pub context: Vec<String>,
     #[serde(rename = "type")]
     pub proof_type: String,
     pub cryptosuite: String,
@@ -34,6 +36,8 @@ pub struct CredentialDataIntegrityProof {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProofConfiguration<'a> {
+    #[serde(rename = "@context")]
+    context: &'a [String],
     #[serde(rename = "type")]
     proof_type: &'a str,
     cryptosuite: &'a str,
@@ -54,7 +58,9 @@ pub fn sign_eddsa_jcs_credential(
     };
     let created = DateTime::from_timestamp_millis(created.timestamp_millis())
         .ok_or(CredentialError::InvalidSignature)?;
+    let context = credential_context(unsecured_document)?;
     let proof_configuration = ProofConfiguration {
+        context: &context,
         proof_type: DATA_INTEGRITY_PROOF,
         cryptosuite: EDDSA_JCS_2022,
         created,
@@ -64,6 +70,7 @@ pub fn sign_eddsa_jcs_credential(
     let input = signature_input(unsecured_document, &proof_configuration)?;
     let signature = key.sign(&input).to_bytes();
     Ok(CredentialDataIntegrityProof {
+        context,
         proof_type: DATA_INTEGRITY_PROOF.to_owned(),
         cryptosuite: EDDSA_JCS_2022.to_owned(),
         created,
@@ -104,6 +111,7 @@ pub fn verify_eddsa_jcs_credential(
         .try_into()
         .map_err(|_| CredentialError::InvalidSignature)?;
     let proof_configuration = ProofConfiguration {
+        context: &proof.context,
         proof_type: &proof.proof_type,
         cryptosuite: &proof.cryptosuite,
         created: proof.created,
@@ -113,6 +121,25 @@ pub fn verify_eddsa_jcs_credential(
     let input = signature_input(secured_document, &proof_configuration)?;
     key.verify(&input, &Signature::from_bytes(&signature))
         .map_err(|_| CredentialError::InvalidSignature)
+}
+
+fn credential_context(document: &Value) -> Result<Vec<String>, CredentialError> {
+    let context = document
+        .get("@context")
+        .and_then(Value::as_array)
+        .ok_or(CredentialError::UnsupportedCredentialFormat)?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .map(ToOwned::to_owned)
+                .ok_or(CredentialError::UnsupportedCredentialFormat)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if context != [VC_CONTEXT.to_owned(), OAN_CREDENTIAL_CONTEXT.to_owned()] {
+        return Err(CredentialError::UnsupportedCredentialFormat);
+    }
+    Ok(context)
 }
 
 pub fn validate_current_credential_structure(document: &Value) -> Result<(), CredentialError> {
@@ -171,6 +198,9 @@ pub fn validate_current_credential_structure(document: &Value) -> Result<(), Cre
             .cloned()
             .ok_or(CredentialError::MissingProof)?,
     )?;
+    if proof.context != credential_context(document)? {
+        return Err(CredentialError::InvalidSignature);
+    }
     if !proof.verification_method.starts_with(&format!("{issuer}#")) {
         return Err(CredentialError::InvalidVerificationMethod);
     }
