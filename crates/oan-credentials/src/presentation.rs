@@ -10,7 +10,7 @@ use oan_crypto::{
     presentation::{
         presentation_cryptosuite, presentation_sha256_digest,
         sign_presentation as sign_presentation_bytes,
-        verify_presentation as verify_presentation_bytes, OAN_EDDSA_JCS_2026, OAN_SM2_SM3_JCS_2026,
+        verify_presentation as verify_presentation_bytes, EDDSA_JCS_2022, OAN_SM2_SM3_JCS_2026,
     },
     CryptoError, SigningKey, VerifyingKey,
 };
@@ -23,9 +23,8 @@ use crate::presentation_request::{
 };
 use crate::strict_json::reject_duplicate_json_keys;
 
-pub const OAN_VP_PROFILE_V1: &str = "oan-vp-v1";
-pub const VC_V2_CONTEXT: &str = "https://www.w3.org/ns/credentials/v2";
-pub const OAN_VP_CONTEXT_V1: &str = "https://www.openagenet.xyz/ns/credentials/v1";
+pub const OAN_VP_PROFILE: &str = "oan-vp";
+pub const OAN_VP_CONTEXT: &str = "https://www.openagenet.xyz/ns/credentials";
 pub const MAX_PRESENTATION_BYTES: usize = 1_048_576;
 pub const MAX_PRESENTED_CREDENTIALS: usize = 32;
 pub const MAX_VP_JSON_DEPTH: usize = 64;
@@ -222,6 +221,25 @@ pub struct PresentationVerificationChecks {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PresentationCryptographicVerification {
+    pub structure: VerificationCheckState,
+    pub holder_proof: VerificationCheckState,
+    pub credential_proofs: VerificationCheckState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PresentationBusinessValidation {
+    pub request_binding: VerificationCheckState,
+    pub replay: ReplayCheckState,
+    pub credential_status: VerificationCheckState,
+    pub issuer_authorization: VerificationCheckState,
+    pub governance: VerificationCheckState,
+    pub policy: VerificationCheckState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CredentialVerificationResult {
     #[serde(rename = "type")]
     pub credential_type: String,
@@ -251,6 +269,7 @@ pub struct EffectiveClaims {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OanPresentationVerificationResult {
     pub schema_version: String,
+    pub contract_digest: String,
     pub decision: PresentationDecision,
     pub error_code: Option<OanVpErrorCode>,
     pub representation: String,
@@ -267,6 +286,8 @@ pub struct OanPresentationVerificationResult {
     pub request_binding_digest: Option<String>,
     pub presentation_digest: String,
     pub presentation: PresentationVerificationChecks,
+    pub verification: PresentationCryptographicVerification,
+    pub validation: PresentationBusinessValidation,
     pub credentials: Vec<CredentialVerificationResult>,
     pub governance: GovernanceVerificationResult,
     pub effective_claims: EffectiveClaims,
@@ -340,13 +361,13 @@ impl From<PresentationRequestError> for PresentationError {
 
 impl OanVerifiablePresentation {
     pub fn validate_structure(&self) -> Result<(), PresentationError> {
-        if self.context != [VC_V2_CONTEXT.to_owned(), OAN_VP_CONTEXT_V1.to_owned()]
+        if self.context != [crate::VC_CONTEXT.to_owned(), OAN_VP_CONTEXT.to_owned()]
             || self.presentation_type
                 != [
                     "VerifiablePresentation".to_owned(),
                     "OanAgentPresentation".to_owned(),
                 ]
-            || self.presentation_context.profile != OAN_VP_PROFILE_V1
+            || self.presentation_context.profile != OAN_VP_PROFILE
         {
             return Err(PresentationError::UnsupportedProfile);
         }
@@ -399,7 +420,7 @@ impl OanVerifiablePresentation {
             if proof.proof_type != "DataIntegrityProof"
                 || !matches!(
                     proof.cryptosuite.as_str(),
-                    OAN_EDDSA_JCS_2026 | OAN_SM2_SM3_JCS_2026
+                    EDDSA_JCS_2022 | OAN_SM2_SM3_JCS_2026
                 )
                 || proof.proof_purpose != "authentication"
                 || proof.created != self.presentation_context.created_at
@@ -487,7 +508,7 @@ pub fn create_presentation_payload(
         return Err(PresentationError::Expired);
     }
     let presentation = OanVerifiablePresentation {
-        context: vec![VC_V2_CONTEXT.to_owned(), OAN_VP_CONTEXT_V1.to_owned()],
+        context: vec![crate::VC_CONTEXT.to_owned(), OAN_VP_CONTEXT.to_owned()],
         id,
         presentation_type: vec![
             "VerifiablePresentation".to_owned(),
@@ -496,7 +517,7 @@ pub fn create_presentation_payload(
         holder,
         verifiable_credential: credentials,
         presentation_context: OanPresentationContext {
-            profile: OAN_VP_PROFILE_V1.to_owned(),
+            profile: OAN_VP_PROFILE.to_owned(),
             request_id: request.request_id.clone(),
             verifier: request.verifier.clone(),
             purpose: request.purpose.clone(),

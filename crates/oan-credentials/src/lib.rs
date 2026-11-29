@@ -7,7 +7,9 @@
 
 pub mod credential_policy;
 pub mod credential_representation;
+pub mod data_integrity;
 pub mod delegation;
+pub mod did_continuity;
 pub mod infrastructure_admission;
 pub mod presentation;
 pub mod presentation_request;
@@ -15,19 +17,19 @@ mod strict_json;
 
 pub use credential_policy::*;
 pub use credential_representation::*;
+pub use data_integrity::*;
 pub use delegation::*;
+pub use did_continuity::*;
 pub use infrastructure_admission::*;
 pub use presentation::*;
 pub use presentation_request::*;
 
 use chrono::{DateTime, Utc};
-use ed25519_dalek::Signer;
-use oan_core::{CryptoSuite, OanCredentialProof, ResourceType, SubjectType};
+use oan_core::{CryptoSuite, ResourceType, SubjectType};
 use oan_crypto::{
-    hash_json_with_suite, private_key_jwk, public_key_jwk, sign_oan_data_integrity,
-    signature_input, signing_key_from_private_key_jwk, verify_did_document_proof,
-    verify_oan_data_integrity, verify_oan_payload, verifying_key_from_method, CryptoError,
-    SigningKey, VerifyingKey,
+    hash_json_with_suite, public_key_jwk, signing_key_from_private_key_jwk,
+    verify_did_document_proof, verify_oan_data_integrity, verify_oan_payload,
+    verifying_key_from_method, CryptoError, SigningKey, VerifyingKey,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -47,30 +49,41 @@ pub enum CredentialError {
     InvalidSubject,
     #[error("credential serialization failed: {0}")]
     Serialization(#[from] serde_json::Error),
+    #[error("credential format is not supported")]
+    UnsupportedCredentialFormat,
+    #[error("credential cryptosuite is not supported")]
+    UnsupportedCryptosuite,
+    #[error("credential verification method is invalid")]
+    InvalidVerificationMethod,
+    #[error("credential contains a number outside the interoperable JCS range")]
+    InvalidJcsNumber,
+    #[error("credential validity period is invalid")]
+    InvalidValidityPeriod,
+    #[error("credential Schema binding is invalid")]
+    InvalidSchema,
+    #[error("credential status binding is invalid")]
+    InvalidStatus,
 }
 
 /// VC proofs use the strict DID/VC current did:oan Data Integrity shape.
 ///
 /// Node-to-node request envelopes deliberately keep their separate
 /// `DataIntegrityProof` model in `oan-core`; it is not reused here.
-pub type CredentialProof = OanCredentialProof;
+pub type CredentialProof = CredentialDataIntegrityProof;
 
 pub const VC_INFRASTRUCTURE_AUTHORIZATION: &str = "OANInfrastructureAuthorizationCredential";
 pub const VC_ISSUER_AUTHORIZATION: &str = "OANVCIssuerAuthorizationCredential";
 pub const VC_ISSUER_AUTHORIZATION_SCHEMA: &str =
-    "https://www.openagenet.xyz/schemas/infrastructure-admission/vc-issuer-authorization-credential-v1";
-pub const VC_INFRASTRUCTURE_AUTHORIZATION_STATUS: &str =
-    "OANChainGovernanceBackedAuthorizationStatus2026";
+    "https://www.openagenet.xyz/schemas/infrastructure-admission/vc-issuer-authorization-credential";
+pub const VC_INFRASTRUCTURE_AUTHORIZATION_STATUS: &str = "OANCredentialStatus";
 pub const VC_RESOURCE_REGISTRATION: &str = "OANResourceRegistrationCredential";
 pub const VC_BUSINESS_FACT: &str = "OANBusinessFactCredential";
 pub const VC_QUALIFICATION: &str = "OANQualificationCredential";
 pub const VC_AUDIT_RESULT: &str = "OANAuditResultCredential";
 pub const VC_SELF_CLAIMED_CAPABILITY: &str = "OANSelfClaimedCapabilityCredential";
-pub const OAN_VC_CONTEXTS: [&str; 3] = [
-    "https://www.w3.org/2018/credentials/v1",
-    "https://openagenet.xyz/did-oan-specs/v1",
-    "https://w3id.org/security/suites/ed25519-2020/v1",
-];
+pub const VC_CONTEXT: &str = "https://www.w3.org/ns/credentials/v2";
+pub const OAN_CREDENTIAL_CONTEXT: &str = "https://www.openagenet.xyz/ns/credentials";
+pub const OAN_VC_CONTEXTS: [&str; 2] = [VC_CONTEXT, OAN_CREDENTIAL_CONTEXT];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialStatusReference {
@@ -83,10 +96,6 @@ pub struct CredentialStatusReference {
     pub subject_did: Option<String>,
     #[serde(rename = "issuerDid", skip_serializing_if = "Option::is_none")]
     pub issuer_did: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(rename = "updatedAt", skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<DateTime<Utc>>,
     #[serde(flatten)]
     pub extra: std::collections::BTreeMap<String, Value>,
 }
@@ -102,15 +111,14 @@ pub struct CredentialSchemaReference {
 pub struct OanVerifiableCredential<T> {
     #[serde(rename = "@context")]
     pub context: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
+    pub id: String,
     #[serde(rename = "type")]
     pub credential_type: Vec<String>,
     pub issuer: String,
-    #[serde(rename = "issuanceDate")]
-    pub issuance_date: DateTime<Utc>,
-    #[serde(rename = "expirationDate", skip_serializing_if = "Option::is_none")]
-    pub expiration_date: Option<DateTime<Utc>>,
+    #[serde(rename = "validFrom")]
+    pub valid_from: DateTime<Utc>,
+    #[serde(rename = "validUntil", skip_serializing_if = "Option::is_none")]
+    pub valid_until: Option<DateTime<Utc>>,
     #[serde(rename = "credentialSubject")]
     pub credential_subject: T,
     #[serde(rename = "credentialStatus", skip_serializing_if = "Option::is_none")]
@@ -336,14 +344,7 @@ impl OanIdentity {
             .ok_or(CredentialError::InvalidSubject)?;
         let mut unsigned = self.did_document.clone();
         unsigned.proof = None;
-        let proof = OanCredentialProof {
-            proof_type: proof.proof_type.clone(),
-            created: proof.created,
-            proof_purpose: proof.proof_purpose.clone(),
-            proof_value: proof.proof_value.clone(),
-            verification_method: proof.verification_method.clone().unwrap(),
-        };
-        verify_oan_payload(&unsigned, &proof, &verifying_key)
+        verify_oan_payload(&unsigned, proof, &verifying_key)
             .map_err(|_| CredentialError::InvalidSignature)?;
         Ok(())
     }
@@ -430,25 +431,10 @@ pub fn sign_credential<T>(
 where
     T: Serialize,
 {
-    let SigningKey::Ed25519 { key, .. } = signing_key else {
-        return Err(CredentialError::InvalidSignature);
-    };
-    let input = signature_input(CryptoSuite::Ed25519Sha256, credential_without_proof)?;
-    let signature = key.sign(&input).to_bytes();
-    Ok(CredentialProof {
-        proof_type: "Ed25519Signature2020".to_owned(),
-        created: Utc::now(),
-        proof_purpose: "assertionMethod".to_owned(),
-        proof_value: format!("z{}", bs58::encode(signature).into_string()),
-        verification_method,
-    })
+    let value = serde_json::to_value(credential_without_proof)?;
+    sign_eddsa_jcs_credential(&value, verification_method, Utc::now(), signing_key)
 }
 
-/// Sign a VC with the JSON-LD Data Integrity Ed25519Signature2020 suite.
-///
-/// This is the only signing entry point for externally exchanged VCs. The
-/// synchronous `sign_credential` helper remains for internal request proof
-/// compatibility and must not be used for DID Documents or VCs.
 pub async fn sign_credential_data_integrity<T>(
     credential_without_proof: &T,
     verification_method: String,
@@ -457,27 +443,13 @@ pub async fn sign_credential_data_integrity<T>(
 where
     T: Serialize,
 {
-    let mut value = serde_json::to_value(credential_without_proof)?;
-    if let Some(object) = value.as_object_mut() {
-        object.remove("proof");
-    }
-    let did = verification_method
-        .strip_suffix("#key-1")
-        .ok_or(CredentialError::InvalidSignature)?;
-    let signed = sign_oan_data_integrity(value.take(), did, private_key_jwk(signing_key)).await?;
-    let mut proof = signed
-        .get("proof")
-        .cloned()
-        .ok_or(CredentialError::MissingProof)?;
-    if let Some(object) = proof.as_object_mut() {
-        object.remove("@context");
-    }
-    serde_json::from_value(proof).map_err(CredentialError::Serialization)
+    let value = serde_json::to_value(credential_without_proof)?;
+    sign_eddsa_jcs_credential(&value, verification_method, Utc::now(), signing_key)
 }
 
-pub async fn verify_credential_data_integrity<T>(
+pub fn verify_credential_data_integrity<T>(
     credential: &T,
-    issuer_public_key_jwk: Value,
+    issuer_verifying_key: &VerifyingKey,
 ) -> Result<(), CredentialError>
 where
     T: Serialize,
@@ -492,43 +464,21 @@ where
         .and_then(|proof| proof.get("verificationMethod"))
         .and_then(Value::as_str)
         .ok_or(CredentialError::InvalidSignature)?;
-    if verification_method != format!("{issuer}#key-1") {
+    if !verification_method.starts_with(&format!("{issuer}#")) {
         return Err(CredentialError::InvalidSignature);
     }
-    verify_oan_data_integrity(value, issuer_public_key_jwk).await?;
-    Ok(())
+    verify_eddsa_jcs_credential(&value, issuer_verifying_key)
 }
 
-pub fn verify_signed_payload<T>(
-    payload_without_proof: &T,
-    proof: Option<&CredentialProof>,
-    verifying_key: &VerifyingKey,
+pub fn verify_credential_data_integrity_with_did_document<T>(
+    credential: &T,
+    issuer_did_document: &oan_core::DidDocument,
 ) -> Result<(), CredentialError>
 where
     T: Serialize,
 {
-    let proof = proof.ok_or(CredentialError::MissingProof)?;
-    verify_oan_payload(payload_without_proof, proof, verifying_key)
-        .map_err(|_| CredentialError::InvalidSignature)
-}
-
-pub fn proof_matches_payload<T>(
-    payload_without_proof: &T,
-    proof: Option<&CredentialProof>,
-) -> Result<String, CredentialError>
-where
-    T: Serialize,
-{
-    let proof = proof.ok_or(CredentialError::MissingProof)?;
-    let payload_input = signature_input(CryptoSuite::Ed25519Sha256, payload_without_proof)?;
-    let actual = hash_json_with_suite(
-        CryptoSuite::Ed25519Sha256,
-        &serde_json::json!({
-            "payloadInput": String::from_utf8_lossy(&payload_input),
-            "proofValue": proof.proof_value
-        }),
-    )?;
-    Ok(actual)
+    let value = serde_json::to_value(credential)?;
+    verify_eddsa_jcs_credential_with_did_document(&value, issuer_did_document)
 }
 
 pub fn validate_infrastructure_authorization_credential(
@@ -586,7 +536,7 @@ pub fn validate_infrastructure_authorization_credential(
                         .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
             });
     let has_issuer_schema = credential.credential_schema.as_ref().is_some_and(|schema| {
-        schema.id == VC_ISSUER_AUTHORIZATION_SCHEMA && schema.schema_type == "JsonSchema2020"
+        schema.id == VC_ISSUER_AUTHORIZATION_SCHEMA && schema.schema_type == "JsonSchema"
     });
     let has_issuer_endpoint = subject.endpoint.as_deref().is_some_and(|value| {
         oan_protocol::infrastructure_admission::normalize_https_endpoint(value).as_deref()
@@ -599,7 +549,7 @@ pub fn validate_infrastructure_authorization_credential(
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
     let has_issuer_status = credential.credential_status.as_ref().is_some_and(|status| {
         status.status_type == VC_INFRASTRUCTURE_AUTHORIZATION_STATUS
-            && status.credential_id.as_deref() == credential.id.as_deref()
+            && status.credential_id.as_deref() == Some(credential.id.as_str())
             && status.subject_did.as_deref() == Some(subject.id.as_str())
             && status.issuer_did.as_deref() == Some(credential.issuer.as_str())
     });
@@ -720,21 +670,17 @@ where
         .collect::<Vec<_>>()
         != OAN_VC_CONTEXTS
     {
-        return Err(CredentialError::InvalidSubject);
+        return Err(CredentialError::UnsupportedCredentialFormat);
     }
     let verification_method = credential.proof.verification_method.as_str();
-    if credential.proof.proof_type != "Ed25519Signature2020"
+    if credential.proof.proof_type != DATA_INTEGRITY_PROOF
+        || credential.proof.cryptosuite != EDDSA_JCS_2022
         || credential.proof.proof_purpose != "assertionMethod"
         || !verification_method.starts_with(&format!("{}#", credential.issuer))
         || !credential.proof.proof_value.starts_with('z')
     {
         return Err(CredentialError::InvalidSignature);
     }
-    let mut unsigned = serde_json::to_value(credential)?;
-    unsigned
-        .as_object_mut()
-        .ok_or(CredentialError::InvalidSubject)?
-        .remove("proof");
-    verify_signed_payload(&unsigned, Some(&credential.proof), issuer_verifying_key)
+    verify_credential_data_integrity(credential, issuer_verifying_key)
 }
 

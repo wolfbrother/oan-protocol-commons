@@ -8,8 +8,7 @@ use oan_crypto::{
     presentation::{
         presentation_cryptosuite, presentation_request_signature_input, presentation_sha256_digest,
         sign_presentation_request as sign_request_bytes,
-        verify_presentation_request as verify_request_bytes, OAN_EDDSA_JCS_2026,
-        OAN_SM2_SM3_JCS_2026,
+        verify_presentation_request as verify_request_bytes, EDDSA_JCS_2022, OAN_SM2_SM3_JCS_2026,
     },
     SigningKey, VerifyingKey,
 };
@@ -24,7 +23,7 @@ use thiserror::Error;
 
 use crate::strict_json::reject_duplicate_json_keys;
 
-pub const OAN_VP_REQUEST_PROFILE_V1: &str = "oan-vp-request-v1";
+pub const OAN_VP_REQUEST_PROFILE: &str = "oan-vp-request";
 pub const DEFAULT_REQUEST_LIFETIME_SECONDS: i64 = 60;
 pub const MAX_PRESENTATION_REQUEST_BYTES: usize = 65_536;
 pub const MAX_CREDENTIAL_REQUIREMENTS: usize = 32;
@@ -159,7 +158,7 @@ impl OanSignedPresentationRequest {
         if proof.proof_type != "DataIntegrityProof"
             || !matches!(
                 proof.cryptosuite.as_str(),
-                OAN_EDDSA_JCS_2026 | OAN_SM2_SM3_JCS_2026
+                EDDSA_JCS_2022 | OAN_SM2_SM3_JCS_2026
             )
             || proof.proof_purpose != "authentication"
             || !proof
@@ -227,7 +226,7 @@ pub fn verify_signed_presentation_request(
 
 impl OanPresentationRequest {
     pub fn validate(&self) -> Result<(), PresentationRequestError> {
-        if self.profile != OAN_VP_REQUEST_PROFILE_V1 {
+        if self.profile != OAN_VP_REQUEST_PROFILE {
             return Err(PresentationRequestError::UnsupportedProfile);
         }
         if !bounded(&self.request_id, 1, 256)

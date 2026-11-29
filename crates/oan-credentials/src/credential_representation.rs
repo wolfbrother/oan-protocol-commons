@@ -6,13 +6,13 @@
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::{strict_json::reject_duplicate_json_keys, MAX_PRESENTATION_BYTES, VC_V2_CONTEXT};
+use crate::{strict_json::reject_duplicate_json_keys, MAX_PRESENTATION_BYTES, VC_CONTEXT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CredentialRepresentation {
-    OanNativeJson,
-    VcdmV2JsonLd,
+    JsonLdDataIntegrity,
     Enveloped,
+    Unsupported,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,17 +39,8 @@ pub enum CredentialRepresentationError {
     Malformed,
     #[error("vp_too_large")]
     TooLarge,
-    #[error("vp_policy_denied")]
-    AdapterRequired,
-    #[error("vp_credential_invalid")]
-    InvalidAdapterOutput,
-}
-
-pub trait CredentialRepresentationAdapter {
-    fn wrap_or_reissue(
-        &self,
-        credential: &PreservedCredential,
-    ) -> Result<Value, CredentialRepresentationError>;
+    #[error("vp_credential_format_unsupported")]
+    Unsupported,
 }
 
 pub fn parse_preserved_credential(
@@ -76,21 +67,12 @@ pub fn parse_preserved_credential(
 
 pub fn prepare_credential_for_presentation(
     credential: &PreservedCredential,
-    adapter: Option<&dyn CredentialRepresentationAdapter>,
 ) -> Result<Value, CredentialRepresentationError> {
     match credential.representation {
-        CredentialRepresentation::VcdmV2JsonLd | CredentialRepresentation::Enveloped => {
+        CredentialRepresentation::JsonLdDataIntegrity | CredentialRepresentation::Enveloped => {
             Ok(credential.parsed.clone())
         }
-        CredentialRepresentation::OanNativeJson => {
-            let output = adapter
-                .ok_or(CredentialRepresentationError::AdapterRequired)?
-                .wrap_or_reissue(credential)?;
-            if classify(&output) == CredentialRepresentation::OanNativeJson {
-                return Err(CredentialRepresentationError::InvalidAdapterOutput);
-            }
-            Ok(output)
-        }
+        CredentialRepresentation::Unsupported => Err(CredentialRepresentationError::Unsupported),
     }
 }
 
@@ -104,6 +86,10 @@ fn classify(value: &Value) -> CredentialRepresentation {
     if types
         .clone()
         .any(|value| value == "EnvelopedVerifiableCredential")
+        && value
+            .get("@context")
+            .and_then(Value::as_array)
+            .is_some_and(|contexts| contexts.first().and_then(Value::as_str) == Some(VC_CONTEXT))
     {
         return CredentialRepresentation::Enveloped;
     }
@@ -113,11 +99,11 @@ fn classify(value: &Value) -> CredentialRepresentation {
         .is_some_and(|contexts| {
             contexts
                 .iter()
-                .any(|context| context.as_str() == Some(VC_V2_CONTEXT))
+                .any(|context| context.as_str() == Some(VC_CONTEXT))
         })
     {
-        return CredentialRepresentation::VcdmV2JsonLd;
+        return CredentialRepresentation::JsonLdDataIntegrity;
     }
-    CredentialRepresentation::OanNativeJson
+    CredentialRepresentation::Unsupported
 }
 

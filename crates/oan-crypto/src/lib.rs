@@ -11,10 +11,7 @@ use ed25519_dalek::{
     VerifyingKey as Ed25519VerifyingKey,
 };
 use iref::{IriBuf, UriBuf};
-use oan_core::{
-    CryptoSuite, DataIntegrityProof, DidController, DidDocument, OanCredentialProof,
-    VerificationMethod,
-};
+use oan_core::{CryptoSuite, DataIntegrityProof, DidController, DidDocument, VerificationMethod};
 use rand::{rngs::OsRng, RngCore};
 use serde::Serialize;
 use sha2::{Digest as ShaDigest, Sha256};
@@ -879,7 +876,7 @@ pub fn verify_payload_with_proof<T: Serialize>(
 
 pub fn verify_oan_payload<T: Serialize>(
     payload: &T,
-    proof: &OanCredentialProof,
+    proof: &DataIntegrityProof,
     verifying_key: &VerifyingKey,
 ) -> Result<(), CryptoError> {
     if proof.proof_type != "Ed25519Signature2020"

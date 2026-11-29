@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://www.openagenet.xyz/schemas/vp/presentation-request-v1.json",
-  "title": "OAN Presentation Request v1",
+  "$id": "https://www.openagenet.xyz/schemas/vp/presentation-request.json",
+  "title": "OAN Presentation Request",
   "type": "object",
   "additionalProperties": false,
   "required": ["profile", "requestId", "verifier", "expectedHolder", "audience", "purpose", "challenge", "domain", "createdAt", "expiresAt", "sessionId", "protocol", "operation", "requiredCredentials", "optionalCredentials"],
   "properties": {
-    "profile": { "const": "oan-vp-request-v1" },
+    "profile": { "const": "oan-vp-request" },
     "requestId": { "type": "string", "minLength": 1, "maxLength": 256 },
     "verifier": { "type": "string", "minLength": 1, "maxLength": 512 },
     "expectedHolder": { "type": "string", "minLength": 1, "maxLength": 512 },
@@ -72,8 +72,8 @@
         "verificationMethodId": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "role": { "enum": ["registrar", "discovery", "vc_issuer"] },
         "challengeRequestDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-        "vpCryptosuite": { "enum": ["oan-eddsa-jcs-2026", "oan-sm2-sm3-jcs-2026"] },
-        "credentialCryptosuites": { "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": { "enum": ["oan-eddsa-jcs-2026", "oan-sm2-sm3-jcs-2026"] } },
+        "vpCryptosuite": { "enum": ["eddsa-jcs-2022", "oan-sm2-sm3-jcs-2026"] },
+        "credentialCryptosuites": { "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": { "enum": ["eddsa-jcs-2022", "oan-sm2-sm3-jcs-2026"] } },
         "maxPresentationBytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
         "maxCredentials": { "type": "integer", "minimum": 1, "maximum": 256 }
       }

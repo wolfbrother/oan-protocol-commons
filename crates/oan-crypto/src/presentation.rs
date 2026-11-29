@@ -5,15 +5,16 @@
 
 use oan_core::CryptoSuite;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::{
     canonical_json, hash_hex, sign_bytes_multibase, signature_input, verify_bytes_multibase,
     CryptoError, SigningKey, VerifyingKey,
 };
 
-pub const OAN_EDDSA_JCS_2026: &str = "oan-eddsa-jcs-2026";
+pub const EDDSA_JCS_2022: &str = "eddsa-jcs-2022";
 pub const OAN_SM2_SM3_JCS_2026: &str = "oan-sm2-sm3-jcs-2026";
-pub const OAN_PRESENTATION_REQUEST_SIGNATURE_V1: &str = "oan-presentation-request-signature-v1";
+pub const OAN_PRESENTATION_REQUEST_SIGNATURE: &str = "oan-presentation-request-signature";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,7 +32,7 @@ struct PresentationRequestSignatureEnvelope<'a, T: Serialize> {
 
 pub fn presentation_cryptosuite(suite: &CryptoSuite) -> &'static str {
     match suite {
-        CryptoSuite::Ed25519Sha256Legacy | CryptoSuite::Ed25519Sha256 => OAN_EDDSA_JCS_2026,
+        CryptoSuite::Ed25519Sha256Legacy | CryptoSuite::Ed25519Sha256 => EDDSA_JCS_2022,
         CryptoSuite::Sm2Sm3 => OAN_SM2_SM3_JCS_2026,
     }
 }
@@ -41,13 +42,23 @@ pub fn presentation_signature_input<T: Serialize, P: Serialize>(
     proof_options: &P,
     suite: CryptoSuite,
 ) -> Result<Vec<u8>, CryptoError> {
-    signature_input(
-        suite,
-        &PresentationSignatureEnvelope {
-            document,
-            proof_options,
-        },
-    )
+    match suite {
+        CryptoSuite::Ed25519Sha256Legacy | CryptoSuite::Ed25519Sha256 => {
+            let proof_hash = Sha256::digest(canonical_json(proof_options)?.as_bytes());
+            let document_hash = Sha256::digest(canonical_json(document)?.as_bytes());
+            let mut input = Vec::with_capacity(64);
+            input.extend_from_slice(&proof_hash);
+            input.extend_from_slice(&document_hash);
+            Ok(input)
+        }
+        CryptoSuite::Sm2Sm3 => signature_input(
+            suite,
+            &PresentationSignatureEnvelope {
+                document,
+                proof_options,
+            },
+        ),
+    }
 }
 
 pub fn presentation_request_signature_input<T: Serialize>(
@@ -57,7 +68,7 @@ pub fn presentation_request_signature_input<T: Serialize>(
     signature_input(
         suite,
         &PresentationRequestSignatureEnvelope {
-            profile: OAN_PRESENTATION_REQUEST_SIGNATURE_V1,
+            profile: OAN_PRESENTATION_REQUEST_SIGNATURE,
             request,
         },
     )

@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     VC_AUDIT_RESULT, VC_BUSINESS_FACT, VC_INFRASTRUCTURE_AUTHORIZATION, VC_ISSUER_AUTHORIZATION,
-    VC_QUALIFICATION, VC_RESOURCE_REGISTRATION, VC_SELF_CLAIMED_CAPABILITY,
+    VC_ISSUER_AUTHORIZATION_SCHEMA, VC_QUALIFICATION, VC_RESOURCE_REGISTRATION,
+    VC_SELF_CLAIMED_CAPABILITY,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,7 +31,6 @@ pub enum HolderRelationshipMode {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CredentialTypePolicy {
     pub credential_type: String,
-    pub schema_version: String,
     pub schema: String,
     pub allowed_cryptosuites: Vec<String>,
     pub issuer_authorization: IssuerAuthorizationMode,
@@ -129,12 +129,12 @@ pub fn builtin_credential_policy(credential_type: &str) -> Option<CredentialType
     };
     Some(CredentialTypePolicy {
         credential_type: credential_type.to_owned(),
-        schema_version: "1".to_owned(),
-        schema: format!("oan:schema:credential:{credential_type}:v1"),
-        allowed_cryptosuites: vec![
-            "Ed25519Signature2020".to_owned(),
-            "SM2Signature2020".to_owned(),
-        ],
+        schema: if credential_type == VC_ISSUER_AUTHORIZATION {
+            VC_ISSUER_AUTHORIZATION_SCHEMA.to_owned()
+        } else {
+            format!("https://www.openagenet.xyz/schemas/credentials/{credential_type}.json")
+        },
+        allowed_cryptosuites: vec!["eddsa-jcs-2022".to_owned()],
         issuer_authorization: mode,
         require_status,
         holder_relationship: relationship,

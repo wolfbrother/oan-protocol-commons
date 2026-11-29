@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://www.openagenet.xyz/schemas/vp/verifiable-presentation-v1.json",
-  "title": "OAN Verifiable Presentation v1",
+  "$id": "https://www.openagenet.xyz/schemas/vp/verifiable-presentation.json",
+  "title": "OAN Verifiable Presentation",
   "type": "object",
   "additionalProperties": false,
   "required": ["@context", "id", "type", "holder", "verifiableCredential", "presentationContext", "proof"],
   "properties": {
     "@context": {
-      "const": ["https://www.w3.org/ns/credentials/v2", "https://www.openagenet.xyz/ns/credentials/v1"]
+      "const": ["https://www.w3.org/ns/credentials/v2", "https://www.openagenet.xyz/ns/credentials"]
     },
     "id": { "type": "string", "minLength": 1, "maxLength": 256 },
     "type": { "const": ["VerifiablePresentation", "OanAgentPresentation"] },
@@ -18,7 +18,7 @@
       "additionalProperties": false,
       "required": ["profile", "requestId", "verifier", "purpose", "sessionId", "protocol", "operation", "createdAt", "expiresAt"],
       "properties": {
-        "profile": { "const": "oan-vp-v1" },
+        "profile": { "const": "oan-vp" },
         "requestId": { "type": "string", "minLength": 1, "maxLength": 256 },
         "verifier": { "type": "string", "minLength": 1, "maxLength": 512 },
         "purpose": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -37,7 +37,7 @@
       "required": ["type", "cryptosuite", "created", "verificationMethod", "proofPurpose", "challenge", "domain", "proofValue"],
       "properties": {
         "type": { "const": "DataIntegrityProof" },
-        "cryptosuite": { "enum": ["oan-eddsa-jcs-2026", "oan-sm2-sm3-jcs-2026"] },
+        "cryptosuite": { "enum": ["eddsa-jcs-2022", "oan-sm2-sm3-jcs-2026"] },
         "created": { "type": "string", "format": "date-time" },
         "verificationMethod": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "proofPurpose": { "const": "authentication" },

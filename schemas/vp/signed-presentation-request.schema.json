@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://www.openagenet.xyz/schemas/vp/signed-presentation-request-v1",
+  "$id": "https://www.openagenet.xyz/schemas/vp/signed-presentation-request",
   "type": "object",
   "additionalProperties": false,
   "required": ["request", "signature"],
@@ -11,7 +11,7 @@
       "required": ["type", "cryptosuite", "verificationMethod", "proofPurpose", "proofValue"],
       "properties": {
         "type": { "const": "DataIntegrityProof" },
-        "cryptosuite": { "enum": ["oan-eddsa-jcs-2026", "oan-sm2-sm3-jcs-2026"] },
+        "cryptosuite": { "enum": ["eddsa-jcs-2022", "oan-sm2-sm3-jcs-2026"] },
         "verificationMethod": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "proofPurpose": { "const": "authentication" },
         "proofValue": { "type": "string", "pattern": "^z[1-9A-HJ-NP-Za-km-z]+$", "maxLength": 1024 }

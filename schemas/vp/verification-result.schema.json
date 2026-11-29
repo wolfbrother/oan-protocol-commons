@@ -1,16 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://www.openagenet.xyz/schemas/vp/verification-result-v1.json",
-  "title": "OAN Presentation Verification Result v1",
+  "$id": "https://www.openagenet.xyz/schemas/vp/verification-result.json",
+  "title": "OAN Presentation Verification Result",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "decision", "representation", "cryptosuite", "mediaType", "verifierVersion", "caller", "tenant", "holder", "verifier", "requestId", "sessionId", "operation", "presentationDigest", "presentation", "credentials", "governance", "effectiveClaims", "receiptId", "verifiedAt", "expiresAt"],
+  "required": ["schemaVersion", "contractDigest", "decision", "representation", "cryptosuite", "mediaType", "verifierVersion", "caller", "tenant", "holder", "verifier", "requestId", "sessionId", "operation", "presentationDigest", "presentation", "verification", "validation", "credentials", "governance", "effectiveClaims", "receiptId", "verifiedAt", "expiresAt"],
   "properties": {
     "schemaVersion": { "const": "1" },
+    "contractDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "decision": { "enum": ["allow", "deny"] },
     "errorCode": { "$ref": "#/$defs/errorCode" },
     "representation": { "const": "json-ld-data-integrity" },
-    "cryptosuite": { "enum": ["oan-eddsa-jcs-2026", "oan-sm2-sm3-jcs-2026"] },
+    "cryptosuite": { "enum": ["eddsa-jcs-2022", "oan-sm2-sm3-jcs-2026"] },
     "mediaType": { "const": "application/vp" },
     "verifierVersion": { "type": "string", "minLength": 1 },
     "caller": { "type": "string", "minLength": 1 },
@@ -30,6 +31,27 @@
         "holderProof": { "$ref": "#/$defs/checkState" },
         "requestBinding": { "$ref": "#/$defs/checkState" },
         "replay": { "$ref": "#/$defs/replayState" }
+      }
+    },
+    "verification": {
+      "type": "object", "additionalProperties": false,
+      "required": ["structure", "holderProof", "credentialProofs"],
+      "properties": {
+        "structure": { "$ref": "#/$defs/checkState" },
+        "holderProof": { "$ref": "#/$defs/checkState" },
+        "credentialProofs": { "$ref": "#/$defs/checkState" }
+      }
+    },
+    "validation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["requestBinding", "replay", "credentialStatus", "issuerAuthorization", "governance", "policy"],
+      "properties": {
+        "requestBinding": { "$ref": "#/$defs/checkState" },
+        "replay": { "$ref": "#/$defs/replayState" },
+        "credentialStatus": { "$ref": "#/$defs/checkState" },
+        "issuerAuthorization": { "$ref": "#/$defs/checkState" },
+        "governance": { "$ref": "#/$defs/checkState" },
+        "policy": { "$ref": "#/$defs/checkState" }
       }
     },
     "credentials": {

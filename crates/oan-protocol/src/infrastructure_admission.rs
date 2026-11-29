@@ -433,7 +433,7 @@ impl InfrastructureAdmissionRequestBinding {
             || !is_sha256_digest(&self.challenge_request_digest)
             || !matches!(
                 self.vp_cryptosuite.as_str(),
-                "oan-eddsa-jcs-2026" | "oan-sm2-sm3-jcs-2026"
+                "eddsa-jcs-2022" | "oan-sm2-sm3-jcs-2026"
             )
             || self.max_presentation_bytes == 0
             || self.max_presentation_bytes > MAX_ADMISSION_PRESENTATION_BYTES
@@ -444,12 +444,10 @@ impl InfrastructureAdmissionRequestBinding {
         }
         validate_unique_strings(&self.credential_cryptosuites)?;
         if self.credential_cryptosuites.is_empty()
-            || self.credential_cryptosuites.iter().any(|suite| {
-                !matches!(
-                    suite.as_str(),
-                    "oan-eddsa-jcs-2026" | "oan-sm2-sm3-jcs-2026"
-                )
-            })
+            || self
+                .credential_cryptosuites
+                .iter()
+                .any(|suite| !matches!(suite.as_str(), "eddsa-jcs-2022" | "oan-sm2-sm3-jcs-2026"))
         {
             return Err("admission_request_malformed".to_owned());
         }
@@ -567,7 +565,7 @@ fn validate_proof(
     if proof.proof_type != "DataIntegrityProof"
         || !matches!(
             proof.cryptosuite.as_str(),
-            "oan-eddsa-jcs-2026" | "oan-sm2-sm3-jcs-2026"
+            "eddsa-jcs-2022" | "oan-sm2-sm3-jcs-2026"
         )
         || proof.proof_purpose != purpose
         || !proof
