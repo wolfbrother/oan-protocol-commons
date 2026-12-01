@@ -38,6 +38,8 @@ pub struct CredentialGenerationRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replacement_credential_id: Option<String>,
     pub issued_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_updated_at: Option<DateTime<Utc>>,
     pub credential_digest: String,
 }
 
@@ -82,6 +84,42 @@ pub struct CredentialIssuanceResult {
 }
 
 impl CredentialIssuanceLedger {
+    pub fn revoke(
+        &mut self,
+        credential_id: &str,
+        reason: &str,
+        replacement_credential_id: Option<String>,
+        updated_at: DateTime<Utc>,
+    ) -> Result<CredentialGenerationRecord, &'static str> {
+        if reason.trim().is_empty() {
+            return Err("credential_revocation_reason_invalid");
+        }
+        let record = self
+            .credentials
+            .get_mut(credential_id)
+            .ok_or("credential_revocation_credential_missing")?;
+        if record.status == CredentialGenerationStatus::Revoked {
+            if record.reason.as_deref() != Some(reason) {
+                return Err("credential_revocation_reason_conflict");
+            }
+            if let Some(replacement) = replacement_credential_id {
+                match record.replacement_credential_id.as_deref() {
+                    Some(existing) if existing != replacement => {
+                        return Err("credential_revocation_replacement_conflict");
+                    }
+                    None => record.replacement_credential_id = Some(replacement),
+                    _ => {}
+                }
+            }
+            return Ok(record.clone());
+        }
+        record.status = CredentialGenerationStatus::Revoked;
+        record.reason = Some(reason.to_owned());
+        record.replacement_credential_id = replacement_credential_id;
+        record.status_updated_at = Some(updated_at);
+        Ok(record.clone())
+    }
+
     pub fn validate_operation(&self, control: &CredentialIssueControl) -> Result<(), &'static str> {
         control
             .validate()
@@ -143,8 +181,11 @@ impl CredentialIssuanceLedger {
                 .credentials
                 .get_mut(&previous_id)
                 .ok_or("credential_issue_current_missing")?;
-            previous.status = CredentialGenerationStatus::Revoked;
-            previous.reason = Some("superseded".to_owned());
+            if previous.status == CredentialGenerationStatus::Active {
+                previous.status = CredentialGenerationStatus::Revoked;
+                previous.reason = Some("superseded".to_owned());
+                previous.status_updated_at = Some(completed_at);
+            }
             previous.replacement_credential_id = Some(intent.credential_id.clone());
         }
         let record = CredentialGenerationRecord {
@@ -156,6 +197,7 @@ impl CredentialIssuanceLedger {
             previous_credential_id: self.current_credential_id.clone(),
             replacement_credential_id: None,
             issued_at: completed_at,
+            status_updated_at: Some(completed_at),
             credential_digest,
         };
         self.generation = intent.generation;

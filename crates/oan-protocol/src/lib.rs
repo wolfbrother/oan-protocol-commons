@@ -5,8 +5,11 @@
 
 //! Protocol models shared across OpenAgenet nodes.
 
+pub mod credential_revocation;
 pub mod identity_runtime;
 pub mod infrastructure_admission;
+
+pub use credential_revocation::*;
 
 use chrono::{DateTime, Utc};
 use oan_core::{DataIntegrityProof, DidDocument, ResourceType, ServiceEndpoint};

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.openagenet.xyz/schemas/credential-revocation/publish-request.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["payload", "envelope"],
+  "properties": {
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issuerDid", "issuerStateId", "credentialIdDigest", "idempotencyKey", "publishConfigVersion"],
+      "properties": {
+        "issuerDid": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "issuerStateId": { "type": "string", "pattern": "^(0x)?[0-9a-fA-F]{64}$" },
+        "credentialIdDigest": { "type": "string", "pattern": "^(0x)?[0-9a-fA-F]{64}$" },
+        "idempotencyKey": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "publishConfigVersion": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requestId", "protocolVersion", "purpose", "method", "path", "aud", "requestTimestamp", "requestNonce", "bodyHash", "proof"],
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "protocolVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "purpose": { "const": "credential-revocation-publish" },
+        "method": { "const": "POST" },
+        "path": { "const": "/root/credential-revocations/publish" },
+        "aud": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "requestTimestamp": { "type": "string", "format": "date-time" },
+        "requestNonce": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "bodyHash": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "proof": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "creator", "created", "proofPurpose", "proofValue"],
+          "properties": {
+            "@context": { "type": "string" },
+            "type": { "type": "string", "minLength": 1 },
+            "creator": { "type": "string", "minLength": 1 },
+            "created": { "type": "string", "format": "date-time" },
+            "proofPurpose": { "type": "string", "minLength": 1 },
+            "proofValue": { "type": "string", "minLength": 1 },
+            "cryptoSuite": { "type": "string" },
+            "hashAlgorithm": { "type": "string" },
+            "verificationMethod": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

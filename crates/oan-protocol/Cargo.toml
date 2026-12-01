@@ -16,5 +16,6 @@ oan-did-oan = { path = "../oan-did-oan", version = "1.2.1" }
 oan-package = { path = "../oan-package", version = "1.2.1" }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 url.workspace = true
 

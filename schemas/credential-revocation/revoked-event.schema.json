@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.openagenet.xyz/schemas/credential-revocation/revoked-event.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["issuerStateId", "credentialIdDigest", "issuerSequence"],
+  "properties": {
+    "issuerStateId": { "type": "string", "pattern": "^(0x)?[0-9a-fA-F]{64}$" },
+    "credentialIdDigest": { "type": "string", "pattern": "^(0x)?[0-9a-fA-F]{64}$" },
+    "issuerSequence": { "type": "integer", "minimum": 1 }
+  }
+}
