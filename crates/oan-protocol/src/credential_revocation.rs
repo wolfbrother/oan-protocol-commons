@@ -4,11 +4,113 @@
 // Email: jlxufly@gmail.com
 
 use chrono::{DateTime, Utc};
+use oan_core::{DataIntegrityProof, DidDocument};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const PURPOSE_CREDENTIAL_REVOCATION_PUBLISH: &str = "credential-revocation-publish";
 pub const PATH_ROOT_CREDENTIAL_REVOCATIONS_PUBLISH: &str = "/root/credential-revocations/publish";
+pub const PURPOSE_REGISTRATION_CREDENTIAL_REVOCATION: &str = "credential-revocation";
+pub const PATH_REGISTRATION_CREDENTIAL_REVOCATION_PREFIX: &str = "/credentials/";
+pub const PATH_REGISTRATION_CREDENTIAL_REVOCATION_SUFFIX: &str = "/revoke";
+pub const REGISTRATION_CREDENTIAL_REVOCATION_MAX_CLOCK_SKEW_SECONDS: i64 = 300;
+pub const REGISTRATION_CREDENTIAL_REVOCATION_REASONS: [&str; 6] = [
+    "controller_request",
+    "key_compromise",
+    "policy_violation",
+    "operator_action",
+    "subject_decommissioned",
+    "issuance_error",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegistrationCredentialRevokeChallenge {
+    pub credential_id: String,
+    pub controller_did: String,
+    pub verification_method: String,
+    pub purpose: String,
+    pub audience: String,
+    pub reason_code: String,
+    pub idempotency_key: String,
+    pub nonce: String,
+    pub created: DateTime<Utc>,
+}
+
+impl RegistrationCredentialRevokeChallenge {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.credential_id.is_empty() || self.credential_id.len() > 512 {
+            return Err("credential_revocation_identifier_invalid");
+        }
+        if !self.controller_did.starts_with("did:oan:")
+            || self.controller_did.len() > 256
+            || !self
+                .verification_method
+                .starts_with(&format!("{}#", self.controller_did))
+            || self.verification_method.len() > 512
+        {
+            return Err("credential_revocation_controller_invalid");
+        }
+        if self.purpose != PURPOSE_REGISTRATION_CREDENTIAL_REVOCATION {
+            return Err("credential_revocation_purpose_invalid");
+        }
+        if !self.audience.starts_with("did:oan:") || self.audience.len() > 256 {
+            return Err("credential_revocation_audience_invalid");
+        }
+        if !REGISTRATION_CREDENTIAL_REVOCATION_REASONS.contains(&self.reason_code.as_str()) {
+            return Err("credential_revocation_reason_invalid");
+        }
+        if !(16..=256).contains(&self.idempotency_key.len())
+            || self.idempotency_key.trim() != self.idempotency_key
+            || !(16..=256).contains(&self.nonce.len())
+            || self.nonce.trim() != self.nonce
+        {
+            return Err("credential_revocation_replay_binding_invalid");
+        }
+        Ok(())
+    }
+
+    pub fn canonical_signing_bytes(&self) -> Result<Vec<u8>, &'static str> {
+        self.validate()?;
+        let value =
+            serde_json::to_value(self).map_err(|_| "credential_revocation_encoding_invalid")?;
+        Ok(oan_core::oan_canonical_json(&value).into_bytes())
+    }
+
+    pub fn validate_at(
+        &self,
+        expected_audience: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), &'static str> {
+        self.validate()?;
+        if self.audience != expected_audience {
+            return Err("credential_revocation_audience_invalid");
+        }
+        let skew =
+            chrono::Duration::seconds(REGISTRATION_CREDENTIAL_REVOCATION_MAX_CLOCK_SKEW_SECONDS);
+        if self.created > now + skew || now > self.created + skew {
+            return Err("credential_revocation_timestamp_invalid");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegistrationCredentialRevokeRequest {
+    pub challenge: RegistrationCredentialRevokeChallenge,
+    pub controller_did_document: DidDocument,
+    pub proof: DataIntegrityProof,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegistrationCredentialRevokeResponse {
+    pub status: String,
+    pub credential_id: String,
+    pub request_id: String,
+    pub delivery_status: CredentialRevocationDeliveryStatus,
+}
 
 pub const ACTION_ROOT_REVOCATION_ADDRESS_SET: u8 = 61;
 pub const ACTION_ROOT_REVOCATION_ADDRESS_DISABLE: u8 = 62;

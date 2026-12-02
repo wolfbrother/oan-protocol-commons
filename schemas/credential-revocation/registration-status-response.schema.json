@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.openagenet.xyz/schemas/credential-revocation/registration-status-response.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["issuerDid", "credentialId", "subjectDid", "state", "updatedAt", "nextUpdate"],
+  "properties": {
+    "issuerDid": { "type": "string", "pattern": "^did:oan:" },
+    "credentialId": { "type": "string", "minLength": 1 },
+    "subjectDid": { "type": "string", "pattern": "^did:oan:" },
+    "state": { "enum": ["active", "revoked"] },
+    "reasonCode": { "type": ["string", "null"] },
+    "replacementCredentialId": { "type": ["string", "null"] },
+    "requestId": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
+    "deliveryStatus": { "type": ["string", "null"], "enum": ["ready", "leased", "confirmed", "retry", "dead_letter", null] },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "nextUpdate": { "type": "string", "format": "date-time" }
+  }
+}

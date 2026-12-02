@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.openagenet.xyz/schemas/credential-revocation/registration-revoke-response.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "credentialId", "requestId", "deliveryStatus"],
+  "properties": {
+    "status": { "const": "revoked" },
+    "credentialId": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "requestId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "deliveryStatus": { "enum": ["ready", "leased", "confirmed", "retry", "dead_letter"] }
+  }
+}
