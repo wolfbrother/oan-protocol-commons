@@ -1,0 +1,33 @@
+{
+  "profile": "mldsa44-step1",
+  "integrity": "sha256-rfc8785",
+  "offlineOnly": true,
+  "orderedContextUrls": [
+    "https://www.w3.org/ns/did/v1",
+    "https://openagenet.xyz/did-oan-specs/v1",
+    "https://w3id.org/security/data-integrity/v2",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "entries": [
+    {
+      "url": "https://www.w3.org/ns/did/v1",
+      "file": "did-v1.json",
+      "canonicalSha256": "a7e146c40fcec005d3f0f14ae745665f446da58d7914a9d8f733746686fad82b"
+    },
+    {
+      "url": "https://openagenet.xyz/did-oan-specs/v1",
+      "file": "oan-v1.json",
+      "canonicalSha256": "e18b8ed21fa89d65c9e1addaaff581ce5c0dbb4f3bb509046b2b5f1c835f19f3"
+    },
+    {
+      "url": "https://w3id.org/security/data-integrity/v2",
+      "file": "data-integrity-v2.json",
+      "canonicalSha256": "7ba3c50acf2689d5e07927267343eb353249c7c22a9f2d00307cc970e855e305"
+    },
+    {
+      "url": "https://w3id.org/security/multikey/v1",
+      "file": "multikey-v1.json",
+      "canonicalSha256": "be20c3ee6af6e9c4102e66a85c26617831218e32216bdf050f870e389e737cdc"
+    }
+  ]
+}

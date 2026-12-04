@@ -19,6 +19,187 @@ pub const DID_OAN_CONTEXTS: [&str; 3] = [
     "https://w3id.org/security/suites/ed25519-2020/v1",
 ];
 
+pub const MLDSA44_JCS_2024: &str = "mldsa44-jcs-2024";
+pub const MLDSA44_PUBLIC_KEY_MULTICODEC: u16 = 0x1210;
+pub const MLDSA44_PUBLIC_KEY_MULTICODEC_VARINT: [u8; 2] = [0x90, 0x24];
+pub const MLDSA44_PUBLIC_KEY_LENGTH: usize = 1312;
+pub const MLDSA44_SIGNATURE_LENGTH: usize = 2420;
+pub const MLDSA44_PUBLIC_KEY_MULTIBASE_LENGTH: usize = 1753;
+pub const MLDSA44_PROOF_VALUE_LENGTH: usize = 3228;
+pub const MLDSA44_DATA_INTEGRITY_CONTEXT: &str = "https://w3id.org/security/data-integrity/v2";
+pub const MLDSA44_MULTIKEY_CONTEXT: &str = "https://w3id.org/security/multikey/v1";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SigningAlgorithm {
+    #[serde(rename = "Ed25519")]
+    Ed25519,
+    #[serde(rename = "SM2")]
+    Sm2,
+    #[serde(rename = "ML-DSA-44")]
+    MlDsa44,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DataIntegrityCryptosuite {
+    #[serde(rename = "eddsa-jcs-2022")]
+    EddsaJcs2022,
+    #[serde(rename = "oan-sm2-sm3-jcs-2026")]
+    OanSm2Sm3Jcs2026,
+    #[serde(rename = "mldsa44-jcs-2024")]
+    MlDsa44Jcs2024,
+}
+
+impl DataIntegrityCryptosuite {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::EddsaJcs2022 => "eddsa-jcs-2022",
+            Self::OanSm2Sm3Jcs2026 => "oan-sm2-sm3-jcs-2026",
+            Self::MlDsa44Jcs2024 => MLDSA44_JCS_2024,
+        }
+    }
+
+    pub fn signing_algorithm(self) -> SigningAlgorithm {
+        match self {
+            Self::EddsaJcs2022 => SigningAlgorithm::Ed25519,
+            Self::OanSm2Sm3Jcs2026 => SigningAlgorithm::Sm2,
+            Self::MlDsa44Jcs2024 => SigningAlgorithm::MlDsa44,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BusinessDigestAlgorithm {
+    Sha256,
+    Sm3,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "format", rename_all = "camelCase", deny_unknown_fields)]
+pub enum PublicKeyMaterial {
+    Jwk {
+        algorithm: SigningAlgorithm,
+        #[serde(rename = "publicKeyJwk")]
+        public_key_jwk: serde_json::Value,
+    },
+    Multikey {
+        algorithm: SigningAlgorithm,
+        #[serde(rename = "publicKeyMultibase")]
+        public_key_multibase: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdentityKeyDescriptor {
+    #[serde(rename = "keyId")]
+    pub key_id: String,
+    pub algorithm: SigningAlgorithm,
+    #[serde(rename = "publicKey")]
+    pub public_key: PublicKeyMaterial,
+    pub purposes: Vec<String>,
+    #[serde(rename = "providerRef", skip_serializing_if = "Option::is_none")]
+    pub provider_ref: Option<String>,
+}
+
+impl IdentityKeyDescriptor {
+    pub fn validate(&self) -> Result<(), CryptographicConfigurationError> {
+        match (&self.algorithm, &self.public_key) {
+            (
+                SigningAlgorithm::Ed25519 | SigningAlgorithm::Sm2,
+                PublicKeyMaterial::Jwk { algorithm, .. },
+            ) if algorithm == &self.algorithm => Ok(()),
+            (
+                SigningAlgorithm::MlDsa44,
+                PublicKeyMaterial::Multikey {
+                    algorithm,
+                    public_key_multibase,
+                },
+            ) if algorithm == &self.algorithm => {
+                decode_mldsa44_public_key_multibase(public_key_multibase)?;
+                Ok(())
+            }
+            _ => Err(CryptographicConfigurationError::UnsupportedCryptographicConfiguration),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum CryptographicConfigurationError {
+    #[error("unsupported cryptographic configuration")]
+    UnsupportedCryptographicConfiguration,
+    #[error("invalid key encoding")]
+    InvalidKeyEncoding,
+    #[error("proof and verification method do not match")]
+    ProofKeyMismatch,
+    #[error("invalid proof")]
+    InvalidProof,
+    #[error("invalid verification relationship")]
+    InvalidVerificationRelationship,
+    #[error("invalid DID document version continuity")]
+    InvalidVersionContinuity,
+}
+
+pub fn encode_mldsa44_public_key_multibase(
+    public_key: &[u8],
+) -> Result<String, CryptographicConfigurationError> {
+    if public_key.len() != MLDSA44_PUBLIC_KEY_LENGTH {
+        return Err(CryptographicConfigurationError::InvalidKeyEncoding);
+    }
+    let mut value =
+        Vec::with_capacity(MLDSA44_PUBLIC_KEY_MULTICODEC_VARINT.len() + public_key.len());
+    value.extend_from_slice(&MLDSA44_PUBLIC_KEY_MULTICODEC_VARINT);
+    value.extend_from_slice(public_key);
+    let encoded = URL_SAFE_NO_PAD.encode(value);
+    Ok(format!("u{encoded}"))
+}
+
+pub fn decode_mldsa44_public_key_multibase(
+    value: &str,
+) -> Result<Vec<u8>, CryptographicConfigurationError> {
+    if value.len() != MLDSA44_PUBLIC_KEY_MULTIBASE_LENGTH {
+        return Err(CryptographicConfigurationError::InvalidKeyEncoding);
+    }
+    let encoded = value
+        .strip_prefix('u')
+        .ok_or(CryptographicConfigurationError::InvalidKeyEncoding)?;
+    let decoded = URL_SAFE_NO_PAD
+        .decode(encoded)
+        .map_err(|_| CryptographicConfigurationError::InvalidKeyEncoding)?;
+    if decoded.len() != MLDSA44_PUBLIC_KEY_MULTICODEC_VARINT.len() + MLDSA44_PUBLIC_KEY_LENGTH
+        || decoded[..2] != MLDSA44_PUBLIC_KEY_MULTICODEC_VARINT
+        || URL_SAFE_NO_PAD.encode(&decoded) != encoded
+    {
+        return Err(CryptographicConfigurationError::InvalidKeyEncoding);
+    }
+    Ok(decoded[2..].to_vec())
+}
+
+pub fn encode_mldsa44_proof_value(
+    signature: &[u8],
+) -> Result<String, CryptographicConfigurationError> {
+    if signature.len() != MLDSA44_SIGNATURE_LENGTH {
+        return Err(CryptographicConfigurationError::InvalidProof);
+    }
+    Ok(format!("u{}", URL_SAFE_NO_PAD.encode(signature)))
+}
+
+pub fn decode_mldsa44_proof_value(value: &str) -> Result<Vec<u8>, CryptographicConfigurationError> {
+    if value.len() != MLDSA44_PROOF_VALUE_LENGTH {
+        return Err(CryptographicConfigurationError::InvalidProof);
+    }
+    let encoded = value
+        .strip_prefix('u')
+        .ok_or(CryptographicConfigurationError::InvalidProof)?;
+    let decoded = URL_SAFE_NO_PAD
+        .decode(encoded)
+        .map_err(|_| CryptographicConfigurationError::InvalidProof)?;
+    if decoded.len() != MLDSA44_SIGNATURE_LENGTH || URL_SAFE_NO_PAD.encode(&decoded) != encoded {
+        return Err(CryptographicConfigurationError::InvalidProof);
+    }
+    Ok(decoded)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OanJwk {

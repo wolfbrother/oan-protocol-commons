@@ -28,6 +28,9 @@ use ssi_jwk::JWK;
 use ssi_verification_methods::{AnyMethod, Ed25519VerificationKey2020, SingleSecretSigner};
 use thiserror::Error;
 
+pub mod mldsa44;
+pub mod mldsa44_contexts;
+pub mod mldsa44_strict_json;
 pub mod presentation;
 mod verification_executor;
 
