@@ -126,13 +126,48 @@ pub fn sign_mldsa44_jcs_2024_object<T: Serialize>(
     created: DateTime<Utc>,
     proof_purpose: &str,
 ) -> Result<Value, CryptoError> {
+    sign_mldsa44_jcs_2024_object_with_precision(
+        document,
+        key_pair,
+        context,
+        created,
+        proof_purpose,
+        SecondsFormat::Secs,
+    )
+}
+
+pub fn sign_mldsa44_jcs_2024_object_millis<T: Serialize>(
+    document: &T,
+    key_pair: &MlDsa44KeyPair,
+    context: Vec<String>,
+    created: DateTime<Utc>,
+    proof_purpose: &str,
+) -> Result<Value, CryptoError> {
+    sign_mldsa44_jcs_2024_object_with_precision(
+        document,
+        key_pair,
+        context,
+        created,
+        proof_purpose,
+        SecondsFormat::Millis,
+    )
+}
+
+fn sign_mldsa44_jcs_2024_object_with_precision<T: Serialize>(
+    document: &T,
+    key_pair: &MlDsa44KeyPair,
+    context: Vec<String>,
+    created: DateTime<Utc>,
+    proof_purpose: &str,
+    precision: SecondsFormat,
+) -> Result<Value, CryptoError> {
     let document = serde_json::to_value(document)?;
     validate_object_context(&document, &context)?;
     let mut proof = json!({
         "@context": context,
         "type": "DataIntegrityProof",
         "cryptosuite": MLDSA44_JCS_2024,
-        "created": created.to_rfc3339_opts(SecondsFormat::Secs, true),
+        "created": created.to_rfc3339_opts(precision, true),
         "verificationMethod": key_pair.verification_method(),
         "proofPurpose": proof_purpose,
     });
@@ -157,7 +192,7 @@ pub fn verify_mldsa44_jcs_2024<T: Serialize>(
     let document = serde_json::to_value(document)?;
     validate_context(&document, &expected_context)?;
     verify_mldsa44_controlled_contexts(&expected_context)?;
-    validate_proof(&proof, &expected_context)?;
+    validate_proof(&proof, &expected_context, SecondsFormat::Secs)?;
     let signature_bytes = decode_mldsa44_proof_value(
         proof
             .get("proofValue")
@@ -183,12 +218,43 @@ pub fn verify_mldsa44_jcs_2024_object<T: Serialize>(
     public_key: &[u8],
     expected_context: Vec<String>,
 ) -> Result<(), CryptoError> {
+    verify_mldsa44_jcs_2024_object_with_precision(
+        document,
+        proof,
+        public_key,
+        expected_context,
+        SecondsFormat::Secs,
+    )
+}
+
+pub fn verify_mldsa44_jcs_2024_object_millis<T: Serialize>(
+    document: &T,
+    proof: Value,
+    public_key: &[u8],
+    expected_context: Vec<String>,
+) -> Result<(), CryptoError> {
+    verify_mldsa44_jcs_2024_object_with_precision(
+        document,
+        proof,
+        public_key,
+        expected_context,
+        SecondsFormat::Millis,
+    )
+}
+
+fn verify_mldsa44_jcs_2024_object_with_precision<T: Serialize>(
+    document: &T,
+    proof: Value,
+    public_key: &[u8],
+    expected_context: Vec<String>,
+    precision: SecondsFormat,
+) -> Result<(), CryptoError> {
     if public_key.len() != MLDSA44_PUBLIC_KEY_LENGTH {
         return Err(CryptoError::InvalidPublicKeyEncoding);
     }
     let document = serde_json::to_value(document)?;
     validate_object_context(&document, &expected_context)?;
-    validate_proof(&proof, &expected_context)?;
+    validate_proof(&proof, &expected_context, precision)?;
     let signature_bytes = decode_mldsa44_proof_value(
         proof
             .get("proofValue")
@@ -259,7 +325,11 @@ fn validate_context(document: &Value, expected: &[String]) -> Result<(), CryptoE
     Ok(())
 }
 
-fn validate_proof(proof: &Value, expected_context: &[String]) -> Result<(), CryptoError> {
+fn validate_proof(
+    proof: &Value,
+    expected_context: &[String],
+    precision: SecondsFormat,
+) -> Result<(), CryptoError> {
     let verification_method = proof
         .get("verificationMethod")
         .and_then(Value::as_str)
@@ -274,12 +344,7 @@ fn validate_proof(proof: &Value, expected_context: &[String]) -> Result<(), Cryp
         .filter(|value| {
             DateTime::parse_from_rfc3339(value)
                 .ok()
-                .map(|parsed| {
-                    parsed
-                        .with_timezone(&Utc)
-                        .to_rfc3339_opts(SecondsFormat::Secs, true)
-                        == *value
-                })
+                .map(|parsed| parsed.with_timezone(&Utc).to_rfc3339_opts(precision, true) == *value)
                 .unwrap_or(false)
         });
     if proof.get("type").and_then(Value::as_str) != Some("DataIntegrityProof")

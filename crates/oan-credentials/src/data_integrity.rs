@@ -7,7 +7,9 @@ use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, Signer, Verifier};
 use oan_core::{decode_mldsa44_public_key_multibase, CryptoSuite, DidDocument, MLDSA44_JCS_2024};
 use oan_crypto::{
-    mldsa44::{sign_mldsa44_jcs_2024_object, verify_mldsa44_jcs_2024_object, MlDsa44KeyPair},
+    mldsa44::{
+        sign_mldsa44_jcs_2024_object_millis, verify_mldsa44_jcs_2024_object_millis, MlDsa44KeyPair,
+    },
     sign_bytes_multibase, verify_bytes_multibase, verifying_key_from_public_key_jwk, SigningKey,
     VerifyingKey,
 };
@@ -201,7 +203,7 @@ pub fn sign_mldsa44_jcs_credential(
         return Err(CredentialError::UnsupportedCredentialFormat);
     }
     let context = credential_context(unsecured_document)?;
-    sign_mldsa44_jcs_2024_object(
+    sign_mldsa44_jcs_2024_object_millis(
         unsecured_document,
         signing_key,
         context,
@@ -231,7 +233,7 @@ pub fn verify_mldsa44_jcs_credential(
         .as_object_mut()
         .ok_or(CredentialError::UnsupportedCredentialFormat)?
         .remove("proof");
-    verify_mldsa44_jcs_2024_object(
+    verify_mldsa44_jcs_2024_object_millis(
         &unsecured,
         proof,
         public_key,
