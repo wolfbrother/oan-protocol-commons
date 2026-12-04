@@ -134,7 +134,11 @@ pub fn builtin_credential_policy(credential_type: &str) -> Option<CredentialType
         } else {
             format!("https://www.openagenet.xyz/schemas/credentials/{credential_type}.json")
         },
-        allowed_cryptosuites: vec!["eddsa-jcs-2022".to_owned()],
+        allowed_cryptosuites: vec![
+            "eddsa-jcs-2022".to_owned(),
+            "oan-sm2-sm3-jcs-2026".to_owned(),
+            "mldsa44-jcs-2024".to_owned(),
+        ],
         issuer_authorization: mode,
         require_status,
         holder_relationship: relationship,

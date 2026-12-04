@@ -5,8 +5,12 @@
 
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, Signer, Verifier};
-use oan_core::{CryptoSuite, DidDocument};
-use oan_crypto::{SigningKey, VerifyingKey};
+use oan_core::{decode_mldsa44_public_key_multibase, CryptoSuite, DidDocument, MLDSA44_JCS_2024};
+use oan_crypto::{
+    mldsa44::{sign_mldsa44_jcs_2024_object, verify_mldsa44_jcs_2024_object, MlDsa44KeyPair},
+    sign_bytes_multibase, verify_bytes_multibase, verifying_key_from_public_key_jwk, SigningKey,
+    VerifyingKey,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -14,6 +18,7 @@ use sha2::{Digest, Sha256};
 use crate::{builtin_credential_policy, CredentialError, OAN_CREDENTIAL_CONTEXT, VC_CONTEXT};
 
 pub const EDDSA_JCS_2022: &str = "eddsa-jcs-2022";
+pub const OAN_SM2_SM3_JCS_2026: &str = "oan-sm2-sm3-jcs-2026";
 pub const DATA_INTEGRITY_PROOF: &str = "DataIntegrityProof";
 pub const ED25519_MULTIKEY_PREFIX: [u8; 2] = [0xed, 0x01];
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -121,6 +126,118 @@ pub fn verify_eddsa_jcs_credential(
     let input = signature_input(secured_document, &proof_configuration)?;
     key.verify(&input, &Signature::from_bytes(&signature))
         .map_err(|_| CredentialError::InvalidSignature)
+}
+
+pub fn sign_sm2_jcs_credential(
+    unsecured_document: &Value,
+    verification_method: String,
+    created: DateTime<Utc>,
+    signing_key: &SigningKey,
+) -> Result<CredentialDataIntegrityProof, CredentialError> {
+    if !matches!(signing_key, SigningKey::Sm2 { .. }) {
+        return Err(CredentialError::UnsupportedCryptosuite);
+    }
+    let created = DateTime::from_timestamp_millis(created.timestamp_millis())
+        .ok_or(CredentialError::InvalidSignature)?;
+    let context = credential_context(unsecured_document)?;
+    let proof_configuration = ProofConfiguration {
+        context: &context,
+        proof_type: DATA_INTEGRITY_PROOF,
+        cryptosuite: OAN_SM2_SM3_JCS_2026,
+        created,
+        verification_method: &verification_method,
+        proof_purpose: "assertionMethod",
+    };
+    let input = signature_input(unsecured_document, &proof_configuration)?;
+    Ok(CredentialDataIntegrityProof {
+        context,
+        proof_type: DATA_INTEGRITY_PROOF.to_owned(),
+        cryptosuite: OAN_SM2_SM3_JCS_2026.to_owned(),
+        created,
+        verification_method,
+        proof_purpose: "assertionMethod".to_owned(),
+        proof_value: sign_bytes_multibase(signing_key, &input)?,
+    })
+}
+
+pub fn verify_sm2_jcs_credential(
+    secured_document: &Value,
+    verifying_key: &VerifyingKey,
+) -> Result<(), CredentialError> {
+    validate_current_credential_structure(secured_document)?;
+    let proof: CredentialDataIntegrityProof = serde_json::from_value(
+        secured_document
+            .get("proof")
+            .cloned()
+            .ok_or(CredentialError::MissingProof)?,
+    )?;
+    if proof.proof_type != DATA_INTEGRITY_PROOF
+        || proof.cryptosuite != OAN_SM2_SM3_JCS_2026
+        || proof.proof_purpose != "assertionMethod"
+        || proof.verification_method.is_empty()
+        || !matches!(verifying_key, VerifyingKey::Sm2 { .. })
+    {
+        return Err(CredentialError::UnsupportedCryptosuite);
+    }
+    let proof_configuration = ProofConfiguration {
+        context: &proof.context,
+        proof_type: &proof.proof_type,
+        cryptosuite: &proof.cryptosuite,
+        created: proof.created,
+        verification_method: &proof.verification_method,
+        proof_purpose: &proof.proof_purpose,
+    };
+    let input = signature_input(secured_document, &proof_configuration)?;
+    verify_bytes_multibase(verifying_key, &input, &proof.proof_value)
+        .map_err(CredentialError::Crypto)
+}
+
+pub fn sign_mldsa44_jcs_credential(
+    unsecured_document: &Value,
+    created: DateTime<Utc>,
+    signing_key: &MlDsa44KeyPair,
+) -> Result<Value, CredentialError> {
+    if unsecured_document.get("proof").is_some() {
+        return Err(CredentialError::UnsupportedCredentialFormat);
+    }
+    let context = credential_context(unsecured_document)?;
+    sign_mldsa44_jcs_2024_object(
+        unsecured_document,
+        signing_key,
+        context,
+        created,
+        "assertionMethod",
+    )
+    .map_err(CredentialError::Crypto)
+}
+
+pub fn verify_mldsa44_jcs_credential(
+    secured_document: &Value,
+    public_key: &[u8],
+) -> Result<(), CredentialError> {
+    validate_current_credential_structure(secured_document)?;
+    let proof = secured_document
+        .get("proof")
+        .cloned()
+        .ok_or(CredentialError::MissingProof)?;
+    if proof.get("cryptosuite").and_then(Value::as_str) != Some(MLDSA44_JCS_2024)
+        || proof.get("type").and_then(Value::as_str) != Some(DATA_INTEGRITY_PROOF)
+        || proof.get("proofPurpose").and_then(Value::as_str) != Some("assertionMethod")
+    {
+        return Err(CredentialError::UnsupportedCryptosuite);
+    }
+    let mut unsecured = secured_document.clone();
+    unsecured
+        .as_object_mut()
+        .ok_or(CredentialError::UnsupportedCredentialFormat)?
+        .remove("proof");
+    verify_mldsa44_jcs_2024_object(
+        &unsecured,
+        proof,
+        public_key,
+        credential_context(&unsecured)?,
+    )
+    .map_err(CredentialError::Crypto)
 }
 
 fn credential_context(document: &Value) -> Result<Vec<String>, CredentialError> {
@@ -427,6 +544,91 @@ pub fn verify_eddsa_jcs_credential_with_did_document(
             key,
         },
     )
+}
+
+pub fn verify_mldsa44_jcs_credential_with_did_document(
+    secured_document: &Value,
+    did_document: &DidDocument,
+) -> Result<(), CredentialError> {
+    validate_current_credential_structure(secured_document)?;
+    let issuer = secured_document
+        .get("issuer")
+        .and_then(Value::as_str)
+        .ok_or(CredentialError::InvalidSubject)?;
+    let method_id = secured_document
+        .get("proof")
+        .and_then(|proof| proof.get("verificationMethod"))
+        .and_then(Value::as_str)
+        .ok_or(CredentialError::InvalidVerificationMethod)?;
+    if did_document.id != issuer
+        || !did_document
+            .assertion_method
+            .iter()
+            .any(|id| id == method_id)
+    {
+        return Err(CredentialError::InvalidVerificationMethod);
+    }
+    let method = did_document
+        .verification_method
+        .iter()
+        .find(|method| method.id == method_id)
+        .ok_or(CredentialError::InvalidVerificationMethod)?;
+    if method.method_type != "Multikey"
+        || method.controller != issuer
+        || method.public_key_jwk.is_some()
+    {
+        return Err(CredentialError::InvalidVerificationMethod);
+    }
+    let public_key = decode_mldsa44_public_key_multibase(
+        method
+            .public_key_multibase
+            .as_deref()
+            .ok_or(CredentialError::InvalidVerificationMethod)?,
+    )
+    .map_err(|_| CredentialError::InvalidVerificationMethod)?;
+    verify_mldsa44_jcs_credential(secured_document, &public_key)
+}
+
+pub fn verify_sm2_jcs_credential_with_did_document(
+    secured_document: &Value,
+    did_document: &DidDocument,
+) -> Result<(), CredentialError> {
+    validate_current_credential_structure(secured_document)?;
+    let issuer = secured_document
+        .get("issuer")
+        .and_then(Value::as_str)
+        .ok_or(CredentialError::InvalidSubject)?;
+    let method_id = secured_document
+        .get("proof")
+        .and_then(|proof| proof.get("verificationMethod"))
+        .and_then(Value::as_str)
+        .ok_or(CredentialError::InvalidVerificationMethod)?;
+    if did_document.id != issuer
+        || !did_document
+            .assertion_method
+            .iter()
+            .any(|id| id == method_id)
+    {
+        return Err(CredentialError::InvalidVerificationMethod);
+    }
+    let method = did_document
+        .verification_method
+        .iter()
+        .find(|method| method.id == method_id)
+        .ok_or(CredentialError::InvalidVerificationMethod)?;
+    if method.method_type != "SM2VerificationKey2020"
+        || method.controller != issuer
+        || method.public_key_multibase.is_some()
+    {
+        return Err(CredentialError::InvalidVerificationMethod);
+    }
+    let public_key_jwk = method
+        .public_key_jwk
+        .as_ref()
+        .ok_or(CredentialError::InvalidVerificationMethod)?;
+    let key = verifying_key_from_public_key_jwk(CryptoSuite::Sm2Sm3, public_key_jwk)
+        .map_err(|_| CredentialError::InvalidVerificationMethod)?;
+    verify_sm2_jcs_credential(secured_document, &key)
 }
 
 fn parse_time(value: Option<&Value>) -> Result<DateTime<Utc>, CredentialError> {

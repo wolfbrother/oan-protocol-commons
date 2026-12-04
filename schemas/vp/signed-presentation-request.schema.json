@@ -11,11 +11,17 @@
       "required": ["type", "cryptosuite", "verificationMethod", "proofPurpose", "proofValue"],
       "properties": {
         "type": { "const": "DataIntegrityProof" },
-        "cryptosuite": { "enum": ["eddsa-jcs-2022", "oan-sm2-sm3-jcs-2026"] },
+        "@context": { "const": ["https://www.w3.org/ns/credentials/v2", "https://www.openagenet.xyz/ns/credentials"] },
+        "cryptosuite": { "enum": ["eddsa-jcs-2022", "oan-sm2-sm3-jcs-2026", "mldsa44-jcs-2024"] },
+        "created": { "type": "string", "format": "date-time" },
         "verificationMethod": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "proofPurpose": { "const": "authentication" },
-        "proofValue": { "type": "string", "pattern": "^z[1-9A-HJ-NP-Za-km-z]+$", "maxLength": 1024 }
-      }
+        "proofValue": { "type": "string", "pattern": "^(z[1-9A-HJ-NP-Za-km-z]+|u[A-Za-z0-9_-]+)$", "maxLength": 3228 }
+      },
+      "allOf": [
+        { "if": { "properties": { "cryptosuite": { "const": "mldsa44-jcs-2024" } } }, "then": { "required": ["@context", "created"], "properties": { "proofValue": { "minLength": 3228, "maxLength": 3228, "pattern": "^u[A-Za-z0-9_-]+$" } } } },
+        { "if": { "properties": { "cryptosuite": { "enum": ["eddsa-jcs-2022", "oan-sm2-sm3-jcs-2026"] } } }, "then": { "properties": { "proofValue": { "maxLength": 1024, "pattern": "^z[1-9A-HJ-NP-Za-km-z]+$" } } } }
+      ]
     }
   }
 }

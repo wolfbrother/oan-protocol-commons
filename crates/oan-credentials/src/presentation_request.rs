@@ -4,7 +4,9 @@
 // Email: jlxufly@gmail.com
 
 use chrono::{DateTime, Duration, Utc};
+use oan_core::MLDSA44_JCS_2024;
 use oan_crypto::{
+    mldsa44::{prepare_mldsa44_jcs_2024, verify_mldsa44_prepared, MlDsa44KeyPair},
     presentation::{
         presentation_cryptosuite, presentation_request_signature_input, presentation_sha256_digest,
         sign_presentation_request as sign_request_bytes,
@@ -33,9 +35,13 @@ pub const MAX_SIGNED_PRESENTATION_REQUEST_BYTES: usize = 131_072;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OanPresentationRequestProof {
+    #[serde(rename = "@context", skip_serializing_if = "Option::is_none")]
+    pub context: Option<Vec<String>>,
     #[serde(rename = "type")]
     pub proof_type: String,
     pub cryptosuite: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<DateTime<Utc>>,
     pub verification_method: String,
     pub proof_purpose: String,
     pub proof_value: String,
@@ -158,15 +164,27 @@ impl OanSignedPresentationRequest {
         if proof.proof_type != "DataIntegrityProof"
             || !matches!(
                 proof.cryptosuite.as_str(),
-                EDDSA_JCS_2022 | OAN_SM2_SM3_JCS_2026
+                EDDSA_JCS_2022 | OAN_SM2_SM3_JCS_2026 | MLDSA44_JCS_2024
             )
             || proof.proof_purpose != "authentication"
             || !proof
                 .verification_method
                 .starts_with(&format!("{}#", self.request.verifier))
             || !bounded(&proof.verification_method, 1, 1024)
-            || !bounded(&proof.proof_value, 2, 1024)
-            || !proof.proof_value.starts_with('z')
+            || (proof.cryptosuite == MLDSA44_JCS_2024
+                && (proof.context.as_deref()
+                    != Some(&[
+                        crate::VC_CONTEXT.to_owned(),
+                        crate::presentation::OAN_VP_CONTEXT.to_owned(),
+                    ])
+                    || proof.created != Some(self.request.created_at)
+                    || proof.proof_value.len() != oan_core::MLDSA44_PROOF_VALUE_LENGTH
+                    || oan_core::decode_mldsa44_proof_value(&proof.proof_value).is_err()))
+            || (proof.cryptosuite != MLDSA44_JCS_2024
+                && (proof.context.is_some()
+                    || proof.created.is_some()
+                    || !bounded(&proof.proof_value, 2, 1024)
+                    || !proof.proof_value.starts_with('z')))
         {
             return Err(PresentationRequestError::InvalidSignature);
         }
@@ -197,8 +215,10 @@ pub fn sign_presentation_request(
     let signed = OanSignedPresentationRequest {
         request,
         signature: OanPresentationRequestProof {
+            context: None,
             proof_type: "DataIntegrityProof".to_owned(),
             cryptosuite: presentation_cryptosuite(&signing_key.crypto_suite()).to_owned(),
+            created: None,
             verification_method,
             proof_purpose: "authentication".to_owned(),
             proof_value,
@@ -206,6 +226,68 @@ pub fn sign_presentation_request(
     };
     signed.validate_shape()?;
     Ok(signed)
+}
+
+pub fn sign_presentation_request_mldsa44(
+    request: OanPresentationRequest,
+    signing_key: &MlDsa44KeyPair,
+) -> Result<OanSignedPresentationRequest, PresentationRequestError> {
+    request.validate()?;
+    if !signing_key
+        .verification_method()
+        .starts_with(&format!("{}#", request.verifier))
+    {
+        return Err(PresentationRequestError::InvalidSignature);
+    }
+    let mut proof = OanPresentationRequestProof {
+        context: Some(vec![
+            crate::VC_CONTEXT.to_owned(),
+            crate::presentation::OAN_VP_CONTEXT.to_owned(),
+        ]),
+        proof_type: "DataIntegrityProof".to_owned(),
+        cryptosuite: MLDSA44_JCS_2024.to_owned(),
+        created: Some(request.created_at),
+        verification_method: signing_key.verification_method().to_owned(),
+        proof_purpose: "authentication".to_owned(),
+        proof_value: String::new(),
+    };
+    let prepared = prepare_mldsa44_jcs_2024(
+        &serde_json::to_value(&request).map_err(|_| PresentationRequestError::Serialization)?,
+        &serde_json::to_value(&proof).map_err(|_| PresentationRequestError::Serialization)?,
+    )
+    .map_err(|_| PresentationRequestError::Serialization)?;
+    proof.proof_value = signing_key
+        .sign_prepared(&prepared.verify_data)
+        .map_err(|_| PresentationRequestError::InvalidSignature)?;
+    let signed = OanSignedPresentationRequest {
+        request,
+        signature: proof,
+    };
+    signed.validate_shape()?;
+    Ok(signed)
+}
+
+pub fn verify_signed_presentation_request_mldsa44(
+    signed: &OanSignedPresentationRequest,
+    public_key: &[u8],
+) -> Result<(), PresentationRequestError> {
+    signed.validate_shape()?;
+    if signed.signature.cryptosuite != MLDSA44_JCS_2024 {
+        return Err(PresentationRequestError::InvalidSignature);
+    }
+    let prepared = prepare_mldsa44_jcs_2024(
+        &serde_json::to_value(&signed.request)
+            .map_err(|_| PresentationRequestError::Serialization)?,
+        &serde_json::to_value(&signed.signature)
+            .map_err(|_| PresentationRequestError::Serialization)?,
+    )
+    .map_err(|_| PresentationRequestError::Serialization)?;
+    verify_mldsa44_prepared(
+        &prepared.verify_data,
+        &signed.signature.proof_value,
+        public_key,
+    )
+    .map_err(|_| PresentationRequestError::InvalidSignature)
 }
 
 pub fn verify_signed_presentation_request(

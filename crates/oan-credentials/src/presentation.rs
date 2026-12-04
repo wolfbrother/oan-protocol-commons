@@ -6,7 +6,9 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
+use oan_core::MLDSA44_JCS_2024;
 use oan_crypto::{
+    mldsa44::{prepare_mldsa44_jcs_2024, verify_mldsa44_prepared, MlDsa44KeyPair},
     presentation::{
         presentation_cryptosuite, presentation_sha256_digest,
         sign_presentation as sign_presentation_bytes,
@@ -57,9 +59,11 @@ pub enum OanVpErrorCode {
     VpGovernanceRejected,
     VpPolicyDenied,
     VpTooLarge,
+    VpCryptoTimeout,
+    VpCryptoBudgetExceeded,
 }
 
-pub const ALL_OAN_VP_ERROR_CODES: [OanVpErrorCode; 23] = [
+pub const ALL_OAN_VP_ERROR_CODES: [OanVpErrorCode; 25] = [
     OanVpErrorCode::VpMalformed,
     OanVpErrorCode::VpProfileUnsupported,
     OanVpErrorCode::VpRequestUnknown,
@@ -83,6 +87,8 @@ pub const ALL_OAN_VP_ERROR_CODES: [OanVpErrorCode; 23] = [
     OanVpErrorCode::VpGovernanceRejected,
     OanVpErrorCode::VpPolicyDenied,
     OanVpErrorCode::VpTooLarge,
+    OanVpErrorCode::VpCryptoTimeout,
+    OanVpErrorCode::VpCryptoBudgetExceeded,
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -249,6 +255,9 @@ pub struct CredentialVerificationResult {
     pub credential_type: String,
     pub issuer: String,
     pub subject: String,
+    pub cryptosuite: String,
+    #[serde(rename = "verificationMethod")]
+    pub verification_method: String,
     pub signature: VerificationCheckState,
     pub status: CredentialStatusState,
     pub issuer_authorization: VerificationCheckState,
@@ -425,7 +434,7 @@ impl OanVerifiablePresentation {
                 || proof.proof_type != "DataIntegrityProof"
                 || !matches!(
                     proof.cryptosuite.as_str(),
-                    EDDSA_JCS_2022 | OAN_SM2_SM3_JCS_2026
+                    EDDSA_JCS_2022 | OAN_SM2_SM3_JCS_2026 | MLDSA44_JCS_2024
                 )
                 || proof.proof_purpose != "authentication"
                 || proof.created != self.presentation_context.created_at
@@ -435,8 +444,7 @@ impl OanVerifiablePresentation {
                 || !bounded(&proof.verification_method, 1, 1024)
                 || !bounded(&proof.challenge, 16, 512)
                 || !bounded(&proof.domain, 1, 2048)
-                || !bounded(&proof.proof_value, 2, 1024)
-                || !proof.proof_value.starts_with('z')
+                || !valid_proof_value(&proof.cryptosuite, &proof.proof_value)
             {
                 return Err(PresentationError::HolderProofInvalid);
             }
@@ -460,6 +468,15 @@ impl OanVerifiablePresentation {
 fn bounded(value: &str, min: usize, max: usize) -> bool {
     let len = value.len();
     (min..=max).contains(&len)
+}
+
+fn valid_proof_value(cryptosuite: &str, proof_value: &str) -> bool {
+    if cryptosuite == MLDSA44_JCS_2024 {
+        return proof_value.len() == oan_core::MLDSA44_PROOF_VALUE_LENGTH
+            && proof_value.starts_with('u')
+            && oan_core::decode_mldsa44_proof_value(proof_value).is_ok();
+    }
+    bounded(proof_value, 2, 1024) && proof_value.starts_with('z')
 }
 
 fn json_value_within_limits(value: &Value, depth: usize) -> bool {
@@ -618,6 +635,71 @@ pub fn verify_presentation_proof(
         domain: &proof.domain,
     };
     verify_presentation_bytes(&unsigned, &options, &proof.proof_value, verifying_key)
+        .map_err(|_| PresentationError::HolderProofInvalid)
+}
+
+pub fn sign_presentation_mldsa44(
+    mut presentation: OanVerifiablePresentation,
+    request: &OanPresentationRequest,
+    signing_key: &MlDsa44KeyPair,
+    created: DateTime<Utc>,
+) -> Result<OanVerifiablePresentation, PresentationError> {
+    if presentation.proof.is_some()
+        || !signing_key
+            .verification_method()
+            .starts_with(&format!("{}#", presentation.holder))
+        || created != presentation.presentation_context.created_at
+    {
+        return Err(PresentationError::HolderProofInvalid);
+    }
+    verify_presentation_bindings(&presentation, request)?;
+    let context = vec![crate::VC_CONTEXT.to_owned(), OAN_VP_CONTEXT.to_owned()];
+    let mut proof = OanPresentationProof {
+        context,
+        proof_type: "DataIntegrityProof".to_owned(),
+        cryptosuite: MLDSA44_JCS_2024.to_owned(),
+        created,
+        verification_method: signing_key.verification_method().to_owned(),
+        proof_purpose: "authentication".to_owned(),
+        challenge: request.challenge.clone(),
+        domain: request.domain.clone(),
+        proof_value: String::new(),
+    };
+    let prepared = prepare_mldsa44_jcs_2024(
+        &serde_json::to_value(&presentation).map_err(|_| PresentationError::Serialization)?,
+        &serde_json::to_value(&proof).map_err(|_| PresentationError::Serialization)?,
+    )
+    .map_err(|_| PresentationError::HolderProofInvalid)?;
+    proof.proof_value = signing_key
+        .sign_prepared(&prepared.verify_data)
+        .map_err(|_| PresentationError::HolderProofInvalid)?;
+    presentation.proof = Some(proof);
+    presentation.validate_signed_structure()?;
+    Ok(presentation)
+}
+
+pub fn verify_presentation_proof_mldsa44(
+    presentation: &OanVerifiablePresentation,
+    public_key: &[u8],
+) -> Result<(), PresentationError> {
+    presentation.validate_signed_structure()?;
+    let proof = presentation
+        .proof
+        .as_ref()
+        .ok_or(PresentationError::HolderProofInvalid)?;
+    if proof.cryptosuite != MLDSA44_JCS_2024 {
+        return Err(PresentationError::HolderProofInvalid);
+    }
+    let unsigned = OanVerifiablePresentation {
+        proof: None,
+        ..presentation.clone()
+    };
+    let prepared = prepare_mldsa44_jcs_2024(
+        &serde_json::to_value(unsigned).map_err(|_| PresentationError::Serialization)?,
+        &serde_json::to_value(proof).map_err(|_| PresentationError::Serialization)?,
+    )
+    .map_err(|_| PresentationError::HolderProofInvalid)?;
+    verify_mldsa44_prepared(&prepared.verify_data, &proof.proof_value, public_key)
         .map_err(|_| PresentationError::HolderProofInvalid)
 }
 

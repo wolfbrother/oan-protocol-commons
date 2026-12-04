@@ -27,7 +27,7 @@ pub use presentation::*;
 pub use presentation_request::*;
 
 use chrono::{DateTime, Utc};
-use oan_core::{CryptoSuite, ResourceType, SubjectType};
+use oan_core::{CryptoSuite, ResourceType, SubjectType, MLDSA44_JCS_2024};
 use oan_crypto::{
     hash_json_with_suite, public_key_jwk, signing_key_from_private_key_jwk,
     verify_did_document_proof, verify_oan_data_integrity, verify_oan_payload,
@@ -434,7 +434,14 @@ where
     T: Serialize,
 {
     let value = serde_json::to_value(credential_without_proof)?;
-    sign_eddsa_jcs_credential(&value, verification_method, Utc::now(), signing_key)
+    match signing_key.crypto_suite() {
+        CryptoSuite::Sm2Sm3 => {
+            sign_sm2_jcs_credential(&value, verification_method, Utc::now(), signing_key)
+        }
+        CryptoSuite::Ed25519Sha256Legacy | CryptoSuite::Ed25519Sha256 => {
+            sign_eddsa_jcs_credential(&value, verification_method, Utc::now(), signing_key)
+        }
+    }
 }
 
 pub async fn sign_credential_data_integrity<T>(
@@ -446,7 +453,14 @@ where
     T: Serialize,
 {
     let value = serde_json::to_value(credential_without_proof)?;
-    sign_eddsa_jcs_credential(&value, verification_method, Utc::now(), signing_key)
+    match signing_key.crypto_suite() {
+        CryptoSuite::Sm2Sm3 => {
+            sign_sm2_jcs_credential(&value, verification_method, Utc::now(), signing_key)
+        }
+        CryptoSuite::Ed25519Sha256Legacy | CryptoSuite::Ed25519Sha256 => {
+            sign_eddsa_jcs_credential(&value, verification_method, Utc::now(), signing_key)
+        }
+    }
 }
 
 pub fn verify_credential_data_integrity<T>(
@@ -469,7 +483,15 @@ where
     if !verification_method.starts_with(&format!("{issuer}#")) {
         return Err(CredentialError::InvalidSignature);
     }
-    verify_eddsa_jcs_credential(&value, issuer_verifying_key)
+    match value
+        .get("proof")
+        .and_then(|proof| proof.get("cryptosuite"))
+        .and_then(Value::as_str)
+    {
+        Some(EDDSA_JCS_2022) => verify_eddsa_jcs_credential(&value, issuer_verifying_key),
+        Some(OAN_SM2_SM3_JCS_2026) => verify_sm2_jcs_credential(&value, issuer_verifying_key),
+        _ => Err(CredentialError::UnsupportedCryptosuite),
+    }
 }
 
 pub fn verify_credential_data_integrity_with_did_document<T>(
@@ -480,7 +502,22 @@ where
     T: Serialize,
 {
     let value = serde_json::to_value(credential)?;
-    verify_eddsa_jcs_credential_with_did_document(&value, issuer_did_document)
+    match value
+        .get("proof")
+        .and_then(|proof| proof.get("cryptosuite"))
+        .and_then(Value::as_str)
+    {
+        Some(EDDSA_JCS_2022) => {
+            verify_eddsa_jcs_credential_with_did_document(&value, issuer_did_document)
+        }
+        Some(OAN_SM2_SM3_JCS_2026) => {
+            verify_sm2_jcs_credential_with_did_document(&value, issuer_did_document)
+        }
+        Some(MLDSA44_JCS_2024) => {
+            verify_mldsa44_jcs_credential_with_did_document(&value, issuer_did_document)
+        }
+        _ => Err(CredentialError::UnsupportedCryptosuite),
+    }
 }
 
 pub fn validate_infrastructure_authorization_credential(

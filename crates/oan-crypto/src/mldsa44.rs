@@ -64,6 +64,32 @@ impl MlDsa44KeyPair {
         encode_mldsa44_public_key_multibase(self.public_key_bytes())
             .map_err(|_| CryptoError::InvalidPublicKeyEncoding)
     }
+
+    pub fn sign_prepared(&self, input: &[u8]) -> Result<String, CryptoError> {
+        let signature: Signature<MlDsa44> = self.signing_key.sign(input);
+        encode_mldsa44_proof_value(signature.to_bytes().as_slice())
+            .map_err(|_| CryptoError::InvalidSignature)
+    }
+}
+
+pub fn verify_mldsa44_prepared(
+    input: &[u8],
+    proof_value: &str,
+    public_key: &[u8],
+) -> Result<(), CryptoError> {
+    if public_key.len() != MLDSA44_PUBLIC_KEY_LENGTH {
+        return Err(CryptoError::InvalidPublicKeyEncoding);
+    }
+    let signature_bytes =
+        decode_mldsa44_proof_value(proof_value).map_err(|_| CryptoError::InvalidSignature)?;
+    let signature = Signature::<MlDsa44>::try_from(signature_bytes.as_slice())
+        .map_err(|_| CryptoError::InvalidSignature)?;
+    let encoded_key = public_key
+        .try_into()
+        .map_err(|_| CryptoError::InvalidPublicKeyEncoding)?;
+    VerifyingKey::<MlDsa44>::decode(encoded_key)
+        .verify(input, &signature)
+        .map_err(|_| CryptoError::InvalidSignature)
 }
 
 pub async fn sign_mldsa44_jcs_2024<T: Serialize>(
@@ -76,6 +102,32 @@ pub async fn sign_mldsa44_jcs_2024<T: Serialize>(
     let document = serde_json::to_value(document)?;
     validate_context(&document, &context)?;
     verify_mldsa44_controlled_contexts(&context)?;
+    let mut proof = json!({
+        "@context": context,
+        "type": "DataIntegrityProof",
+        "cryptosuite": MLDSA44_JCS_2024,
+        "created": created.to_rfc3339_opts(SecondsFormat::Secs, true),
+        "verificationMethod": key_pair.verification_method(),
+        "proofPurpose": proof_purpose,
+    });
+    let prepared = prepare_mldsa44_jcs_2024(&document, &proof)?;
+    let signature: Signature<MlDsa44> = key_pair.signing_key.sign(&prepared.verify_data);
+    proof["proofValue"] = Value::String(
+        encode_mldsa44_proof_value(signature.to_bytes().as_slice())
+            .map_err(|_| CryptoError::InvalidSignature)?,
+    );
+    Ok(proof)
+}
+
+pub fn sign_mldsa44_jcs_2024_object<T: Serialize>(
+    document: &T,
+    key_pair: &MlDsa44KeyPair,
+    context: Vec<String>,
+    created: DateTime<Utc>,
+    proof_purpose: &str,
+) -> Result<Value, CryptoError> {
+    let document = serde_json::to_value(document)?;
+    validate_object_context(&document, &context)?;
     let mut proof = json!({
         "@context": context,
         "type": "DataIntegrityProof",
@@ -123,6 +175,59 @@ pub fn verify_mldsa44_jcs_2024<T: Serialize>(
     verifying_key
         .verify(&prepared.verify_data, &signature)
         .map_err(|_| CryptoError::InvalidSignature)
+}
+
+pub fn verify_mldsa44_jcs_2024_object<T: Serialize>(
+    document: &T,
+    proof: Value,
+    public_key: &[u8],
+    expected_context: Vec<String>,
+) -> Result<(), CryptoError> {
+    if public_key.len() != MLDSA44_PUBLIC_KEY_LENGTH {
+        return Err(CryptoError::InvalidPublicKeyEncoding);
+    }
+    let document = serde_json::to_value(document)?;
+    validate_object_context(&document, &expected_context)?;
+    validate_proof(&proof, &expected_context)?;
+    let signature_bytes = decode_mldsa44_proof_value(
+        proof
+            .get("proofValue")
+            .and_then(Value::as_str)
+            .ok_or(CryptoError::InvalidProof)?,
+    )
+    .map_err(|_| CryptoError::InvalidSignature)?;
+    let signature = Signature::<MlDsa44>::try_from(signature_bytes.as_slice())
+        .map_err(|_| CryptoError::InvalidSignature)?;
+    let encoded_key = public_key
+        .try_into()
+        .map_err(|_| CryptoError::InvalidPublicKeyEncoding)?;
+    let verifying_key = VerifyingKey::<MlDsa44>::decode(encoded_key);
+    let prepared = prepare_mldsa44_jcs_2024(&document, &proof)?;
+    verifying_key
+        .verify(&prepared.verify_data, &signature)
+        .map_err(|_| CryptoError::InvalidSignature)
+}
+
+fn validate_object_context(document: &Value, expected: &[String]) -> Result<(), CryptoError> {
+    let actual = document
+        .get("@context")
+        .and_then(Value::as_array)
+        .ok_or(CryptoError::InvalidProof)?;
+    if expected.is_empty()
+        || actual.len() != expected.len()
+        || actual
+            .iter()
+            .zip(expected)
+            .any(|(left, right)| left.as_str() != Some(right))
+        || expected
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != expected.len()
+    {
+        return Err(CryptoError::InvalidProof);
+    }
+    Ok(())
 }
 
 fn validate_context(document: &Value, expected: &[String]) -> Result<(), CryptoError> {

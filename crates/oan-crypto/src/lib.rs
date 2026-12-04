@@ -287,6 +287,14 @@ pub async fn verify_did_document_proof_standard(document: &DidDocument) -> Resul
 pub async fn verify_did_document_proof_standard_value(
     document: serde_json::Value,
 ) -> Result<(), CryptoError> {
+    if document
+        .get("proof")
+        .and_then(|proof| proof.get("cryptosuite"))
+        .and_then(serde_json::Value::as_str)
+        == Some(oan_core::MLDSA44_JCS_2024)
+    {
+        return verify_mldsa44_did_document_value(document);
+    }
     let id = document
         .get("id")
         .and_then(serde_json::Value::as_str)
@@ -304,6 +312,73 @@ pub async fn verify_did_document_proof_standard_value(
         .cloned()
         .ok_or(CryptoError::MissingKeyMaterial)?;
     verify_oan_data_integrity(document, public_key).await
+}
+
+fn verify_mldsa44_did_document_value(mut document: serde_json::Value) -> Result<(), CryptoError> {
+    let id = document
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(CryptoError::InvalidProof)?
+        .to_owned();
+    let proof = document
+        .get("proof")
+        .cloned()
+        .ok_or(CryptoError::InvalidProof)?;
+    let method_id = proof
+        .get("verificationMethod")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| value.starts_with(&format!("{id}#")))
+        .ok_or(CryptoError::InvalidProof)?;
+    if proof
+        .get("proofPurpose")
+        .and_then(serde_json::Value::as_str)
+        != Some("assertionMethod")
+        || !document
+            .get("assertionMethod")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|values| values.iter().any(|value| value.as_str() == Some(method_id)))
+    {
+        return Err(CryptoError::InvalidProof);
+    }
+    let method = document
+        .get("verificationMethod")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|methods| {
+            methods.iter().find(|method| {
+                method.get("id").and_then(serde_json::Value::as_str) == Some(method_id)
+            })
+        })
+        .ok_or(CryptoError::MissingKeyMaterial)?;
+    if method.get("type").and_then(serde_json::Value::as_str) != Some("Multikey")
+        || method.get("controller").and_then(serde_json::Value::as_str) != Some(id.as_str())
+        || method.get("publicKeyJwk").is_some()
+    {
+        return Err(CryptoError::InvalidVerifyingKey);
+    }
+    let public_key = oan_core::decode_mldsa44_public_key_multibase(
+        method
+            .get("publicKeyMultibase")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(CryptoError::MissingKeyMaterial)?,
+    )
+    .map_err(|_| CryptoError::InvalidPublicKeyEncoding)?;
+    let contexts = document
+        .get("@context")
+        .and_then(serde_json::Value::as_array)
+        .ok_or(CryptoError::InvalidProof)?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or(CryptoError::InvalidProof)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    document
+        .as_object_mut()
+        .ok_or(CryptoError::InvalidProof)?
+        .remove("proof");
+    mldsa44::verify_mldsa44_jcs_2024_object(&document, proof, &public_key, contexts)
 }
 
 fn oan_data_integrity_context_loader() -> Result<ssi_json_ld::ContextLoader, CryptoError> {
