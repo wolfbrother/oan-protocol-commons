@@ -24,8 +24,39 @@ pub fn validate_capabilities(
     value: Value,
     required_operations: &[OanVpOperation],
 ) -> Result<OanVpCapability, String> {
-    let capabilities: OanVpCapability =
-        serde_json::from_value(value).map_err(|_| "ipc_schema_invalid")?;
+    let object = value.as_object().ok_or("ipc_schema_invalid")?;
+    let operations = object
+        .get("operations")
+        .and_then(Value::as_array)
+        .ok_or("ipc_schema_invalid")?;
+    if operations.iter().any(|operation| !operation.is_string()) {
+        return Err("ipc_schema_invalid".into());
+    }
+    let supported_operations = operations
+        .iter()
+        .filter(|operation| {
+            matches!(
+                operation.as_str(),
+                Some(
+                    "presentation.capabilities"
+                        | "presentation.request.create"
+                        | "presentation.request.verify"
+                        | "presentation.create"
+                        | "presentation.verify"
+                        | "presentation.receipt.inspect"
+                )
+            )
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let capabilities: OanVpCapability = serde_json::from_value(serde_json::json!({
+        "schemaVersion": object.get("schemaVersion").ok_or("ipc_schema_invalid")?,
+        "profiles": object.get("profiles").ok_or("ipc_schema_invalid")?,
+        "cryptosuites": object.get("cryptosuites").ok_or("ipc_schema_invalid")?,
+        "maxPresentationBytes": object.get("maxPresentationBytes").ok_or("ipc_schema_invalid")?,
+        "operations": supported_operations,
+    }))
+    .map_err(|_| "ipc_schema_invalid")?;
     if capabilities.schema_version != "1"
         || capabilities.profiles.is_empty()
         || capabilities.cryptosuites.is_empty()
@@ -299,12 +330,23 @@ impl<T: RuntimeIpcTransport> RuntimeClient<T> {
     }
 
     pub async fn capabilities(&self, request_id: &str) -> Result<Value, String> {
-        self.presentation_frame(serde_json::json!({
-            "schemaVersion": "1",
-            "requestId": request_id,
-            "operation": "presentation.capabilities"
-        }))
-        .await
+        let response = self
+            .presentation_frame(serde_json::json!({
+                "schemaVersion": "1",
+                "requestId": request_id,
+                "operation": "presentation.capabilities"
+            }))
+            .await?;
+        if response.get("schemaVersion").and_then(Value::as_str) != Some("1")
+            || response.get("requestId").and_then(Value::as_str) != Some(request_id)
+            || response.get("decision").and_then(Value::as_str) != Some("allow")
+        {
+            return Err("ipc_schema_invalid".into());
+        }
+        response
+            .get("result")
+            .cloned()
+            .ok_or_else(|| "ipc_schema_invalid".into())
     }
 }
 

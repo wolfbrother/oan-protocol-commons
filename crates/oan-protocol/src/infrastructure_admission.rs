@@ -4,6 +4,7 @@
 // Email: jlxufly@gmail.com
 
 use chrono::{DateTime, Utc};
+use oan_core::MLDSA44_JCS_2024;
 use oan_did_oan::DidOan;
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -21,6 +22,16 @@ pub const INFRASTRUCTURE_ADMISSION_REQUEST_BINDING_PROFILE: &str =
     "oan-infrastructure-admission-request-binding-v1";
 pub const MAX_ADMISSION_PRESENTATION_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_ADMISSION_CREDENTIALS: u32 = 256;
+pub const ADMISSION_EDDSA_CRYPTOSUITE: &str = "eddsa-jcs-2022";
+pub const ADMISSION_SM2_CRYPTOSUITE: &str = "oan-sm2-sm3-jcs-2026";
+pub const ADMISSION_MLDSA44_CRYPTOSUITE: &str = MLDSA44_JCS_2024;
+
+pub fn is_supported_admission_cryptosuite(value: &str) -> bool {
+    matches!(
+        value,
+        ADMISSION_EDDSA_CRYPTOSUITE | ADMISSION_SM2_CRYPTOSUITE | ADMISSION_MLDSA44_CRYPTOSUITE
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -281,7 +292,17 @@ impl InfrastructureAdmissionCapabilities {
         validate_unique_strings(&self.vp_cryptosuites)?;
         validate_unique_strings(&self.credential_types)?;
         validate_unique_strings(&self.credential_cryptosuites)?;
-        if self.credential_types.is_empty() || self.credential_cryptosuites.is_empty() {
+        if self.credential_types.is_empty()
+            || self.credential_cryptosuites.is_empty()
+            || self
+                .vp_cryptosuites
+                .iter()
+                .any(|suite| !is_supported_admission_cryptosuite(suite))
+            || self
+                .credential_cryptosuites
+                .iter()
+                .any(|suite| !is_supported_admission_cryptosuite(suite))
+        {
             return Err("admission_request_malformed".to_owned());
         }
         validate_proof(&self.proof, &self.root_did, "assertionMethod")
@@ -311,6 +332,13 @@ impl InfrastructureAdmissionChallengeRequest {
         validate_unique_strings(&self.supported_vp_profiles)?;
         validate_unique_strings(&self.supported_cryptosuites)?;
         validate_unique_strings(&self.supported_protocol_versions)?;
+        if self
+            .supported_cryptosuites
+            .iter()
+            .any(|suite| !is_supported_admission_cryptosuite(suite))
+        {
+            return Err("admission_request_malformed".to_owned());
+        }
         validate_proof(&self.proof, &self.subject_did, "authentication")
     }
 }
@@ -431,10 +459,7 @@ impl InfrastructureAdmissionRequestBinding {
                 .is_some_and(|fragment| !fragment.is_empty())
             || !bounded(&self.verification_method_id, 1, 1024)
             || !is_sha256_digest(&self.challenge_request_digest)
-            || !matches!(
-                self.vp_cryptosuite.as_str(),
-                "eddsa-jcs-2022" | "oan-sm2-sm3-jcs-2026"
-            )
+            || !is_supported_admission_cryptosuite(&self.vp_cryptosuite)
             || self.max_presentation_bytes == 0
             || self.max_presentation_bytes > MAX_ADMISSION_PRESENTATION_BYTES
             || self.max_credentials == 0
@@ -447,7 +472,7 @@ impl InfrastructureAdmissionRequestBinding {
             || self
                 .credential_cryptosuites
                 .iter()
-                .any(|suite| !matches!(suite.as_str(), "eddsa-jcs-2022" | "oan-sm2-sm3-jcs-2026"))
+                .any(|suite| !is_supported_admission_cryptosuite(suite))
         {
             return Err("admission_request_malformed".to_owned());
         }
@@ -565,18 +590,26 @@ fn validate_proof(
     if proof.proof_type != "DataIntegrityProof"
         || !matches!(
             proof.cryptosuite.as_str(),
-            "eddsa-jcs-2022" | "oan-sm2-sm3-jcs-2026"
+            ADMISSION_EDDSA_CRYPTOSUITE | ADMISSION_SM2_CRYPTOSUITE
         )
         || proof.proof_purpose != purpose
         || !proof
             .verification_method
             .starts_with(&format!("{controller}#"))
-        || !proof.proof_value.starts_with('z')
-        || !bounded(&proof.proof_value, 2, 1024)
+        || !valid_admission_proof_value(&proof.cryptosuite, &proof.proof_value)
     {
         return Err("admission_node_signature_invalid".to_owned());
     }
     Ok(())
+}
+
+fn valid_admission_proof_value(cryptosuite: &str, proof_value: &str) -> bool {
+    match cryptosuite {
+        ADMISSION_EDDSA_CRYPTOSUITE | ADMISSION_SM2_CRYPTOSUITE => {
+            proof_value.starts_with('z') && bounded(proof_value, 2, 1024)
+        }
+        _ => false,
+    }
 }
 
 fn validate_unique_strings(values: &[String]) -> Result<(), String> {
