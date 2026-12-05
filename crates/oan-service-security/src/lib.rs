@@ -323,13 +323,10 @@ pub fn verify_signed_request_envelope_after_nonce<T: Serialize>(
     let verifying_key = verifying_key_from_method(method)
         .map_err(|_| SecurityError::code("trusted_upstream_key_invalid"))?;
     verify_payload_with_proof(&envelope_payload(envelope), &envelope.proof, &verifying_key)
-        .map_err(|err| {
+        .map_err(|_| {
             eprintln!(
-                "trusted upstream envelope signature verification failed: method={} proofType={} proofValue={} cryptoSuite={:?} error={err:?}",
-                method.id,
-                envelope.proof.proof_type,
-                envelope.proof.proof_value,
-                envelope.proof.crypto_suite
+                "{}",
+                trusted_upstream_signature_failure_diagnostic(&method.id, &envelope.proof)
             );
             SecurityError::code("trusted_upstream_signature_invalid")
         })?;
@@ -345,6 +342,19 @@ pub fn verify_signed_request_envelope_after_nonce<T: Serialize>(
         verification_method: method.id.clone(),
         request_id: envelope.request_id.clone(),
     })
+}
+
+fn trusted_upstream_signature_failure_diagnostic(
+    method_id: &str,
+    proof: &DataIntegrityProof,
+) -> String {
+    format!(
+        "trusted upstream envelope signature verification failed: method={} proofType={} proofValueBytes={} cryptoSuite={:?}",
+        method_id,
+        proof.proof_type,
+        proof.proof_value.len(),
+        proof.crypto_suite
+    )
 }
 
 pub fn verify_freshness(
