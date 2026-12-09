@@ -1,3 +1,8 @@
+// Copyright (c) 2026 OpenAgenet contributors
+//
+// Initial author: JINLIANG XU
+// Email: jlxufly@gmail.com
+
 use oan_core::ResourceType;
 use oan_semantic_recommender::{
     DiscoverySuggestionContext, DiscoverySuggestionInput, RegistrationSuggestionContext,

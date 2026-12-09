@@ -1,3 +1,8 @@
+// Copyright (c) 2026 OpenAgenet contributors
+//
+// Initial author: JINLIANG XU
+// Email: jlxufly@gmail.com
+
 use crate::{
     verify_did_document_proof, verify_did_document_proof_standard_value, CryptoError, DidDocument,
 };

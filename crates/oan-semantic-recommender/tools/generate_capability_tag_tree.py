@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 OpenAgenet contributors
+#
+# Initial author: JINLIANG XU
+# Email: jlxufly@gmail.com
+
 """Generate OAN capability tag tree data from AgentTaxo-9K.
 
 The generated tree is intentionally independent from OAN authorized domains.
